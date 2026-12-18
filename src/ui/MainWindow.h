@@ -46,6 +46,7 @@ private:
 	void editAudio(const QString &uid);
 	void toggleRecording();
 	void toggleStreaming();
+	void showDestinationsMenu(const QPoint &globalPos);
 	void switchProfile(const QString &name);
 	void newProfile();
 	void openSettings(int tab);

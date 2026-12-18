@@ -47,6 +47,18 @@ const char *audioEncoderId()
 
 } // namespace
 
+struct OutputManager::StreamTarget {
+	QString uid;
+	QString name;
+	obs_output_t *output = nullptr;
+	obs_service_t *service = nullptr;
+	QElapsedTimer clock;
+	bool connected = false;
+	bool reconnecting = false;
+	quint64 lastBytes = 0;
+	qint64 lastBytesMs = 0;
+};
+
 OutputManager::OutputManager(Engine *engine) : QObject(engine), m_engine(engine)
 {
 	qRegisterMetaType<OutputStats>("OutputStats");
@@ -65,10 +77,11 @@ void OutputManager::shutdown()
 {
 	if (m_timer)
 		m_timer->stop();
-	if (m_stream) {
-		obs_output_force_stop(m_stream);
-		releaseStreaming();
+	while (!m_targets.empty()) {
+		obs_output_force_stop(m_targets.back()->output);
+		releaseTarget(m_targets.back().get());
 	}
+	releaseStreamEncoders();
 	if (m_rec) {
 		obs_output_stop(m_rec);
 		// Give the muxer a moment to finalize the file.
@@ -378,172 +391,282 @@ void OutputManager::remuxToMp4(const QString &mkvPath)
 }
 
 // ---------------------------------------------------------------------------
-// streaming
+// streaming (several destinations share one video and one audio encoder)
 // ---------------------------------------------------------------------------
+
 
 bool OutputManager::isStreaming() const
 {
-	return m_stream && (obs_output_active(m_stream) || obs_output_reconnecting(m_stream));
+	return !m_targets.empty();
 }
 
-bool OutputManager::startStreaming(const StreamSettings &s, const QString &key, QString *error)
+bool OutputManager::isDestinationRunning(const QString &uid) const
 {
-	if (isStreaming())
-		return true;
-	releaseStreaming();
+	return targetForUid(uid) != nullptr;
+}
+
+QStringList OutputManager::runningDestinations() const
+{
+	QStringList l;
+	for (const auto &t : m_targets)
+		l.append(t->uid);
+	return l;
+}
+
+OutputManager::StreamTarget *OutputManager::targetForOutput(quintptr output) const
+{
+	for (const auto &t : m_targets)
+		if (reinterpret_cast<quintptr>(t->output) == output)
+			return t.get();
+	return nullptr;
+}
+
+OutputManager::StreamTarget *OutputManager::targetForUid(const QString &uid) const
+{
+	for (const auto &t : m_targets)
+		if (t->uid == uid)
+			return t.get();
+	return nullptr;
+}
+
+bool OutputManager::startStreaming(const StreamSettings &s, const QMap<QString, QString> &keys, QString *error)
+{
 	const VideoSettings v = m_engine->videoSettings();
-	for (const auto &issue : validateStream(s, key, v)) {
-		if (issue.severity == ValidationIssue::Severity::Error) {
+	QStringList errors;
+	// Validate only what is about to start; running destinations are untouched.
+	StreamSettings pending = s;
+	for (auto &d : pending.destinations)
+		if (isDestinationRunning(d.uid))
+			d.enabled = false;
+	if (pending.enabledDestinations().isEmpty()) {
+		if (isStreaming())
+			return true;
+		if (error)
+			*error = QStringLiteral("Nenhum destino de transmissão ativo.");
+		return false;
+	}
+	for (const auto &issue : validateStream(pending, keys, v)) {
+		if (issue.severity == ValidationIssue::Severity::Error)
+			errors.append(issue.message);
+		else
+			emit warning(issue.message);
+	}
+	// A destination with an error does not stop the others.
+	for (const auto &d : pending.enabledDestinations()) {
+		const QString label = d.name.isEmpty() ? d.platform : d.name;
+		bool blocked = false;
+		for (const QString &e : errors)
+			blocked |= e.startsWith(label + QLatin1Char(':'));
+		if (blocked)
+			continue;
+		QString err;
+		if (!startTarget(s, d, keys.value(d.uid), &err))
+			errors.append(QStringLiteral("%1: %2").arg(label, err));
+	}
+	if (error)
+		*error = errors.join(QLatin1Char('\n'));
+	if (m_targets.empty())
+		releaseStreamEncoders();
+	return !m_targets.empty();
+}
+
+bool OutputManager::startDestination(const StreamSettings &s, const QString &uid, const QString &key, QString *error)
+{
+	StreamSettings only = s;
+	for (auto &d : only.destinations)
+		d.enabled = d.uid == uid;
+	return startStreaming(only, QMap<QString, QString>{{uid, key}}, error);
+}
+
+bool OutputManager::startTarget(const StreamSettings &s, const StreamDestination &d, const QString &key, QString *error)
+{
+	Redactor::instance().addSecret(key);
+	if (!m_streamVideo) {
+		m_streamVideo = createVideoEncoder(s.encoder, true, QStringLiteral("stream-video"), error);
+		if (!m_streamVideo)
+			return false;
+	}
+	if (!m_streamAudio) {
+		obs_data_t *ad = obs_data_create();
+		obs_data_set_int(ad, "bitrate", s.encoder.audioBitrateKbps);
+		m_streamAudio = obs_audio_encoder_create(audioEncoderId(), "stream-audio", ad, 0, nullptr);
+		obs_data_release(ad);
+		if (!m_streamAudio) {
 			if (error)
-				*error = issue.message;
+				*error = QStringLiteral("Falha ao criar o codificador de áudio.");
 			return false;
 		}
-		emit warning(issue.message);
+		obs_encoder_set_audio(m_streamAudio, obs_get_audio());
 	}
-	m_secret = key;
-	Redactor::instance().addSecret(key);
 
+	auto t = std::make_unique<StreamTarget>();
+	t->uid = d.uid;
+	t->name = d.name.isEmpty() ? d.platform : d.name;
 	obs_data_t *sd = obs_data_create();
-	obs_data_set_string(sd, "server", utf8(s.server.trimmed()).constData());
+	obs_data_set_string(sd, "server", utf8(d.server.trimmed()).constData());
 	obs_data_set_string(sd, "key", utf8(key.trimmed()).constData());
-	obs_data_set_bool(sd, "use_auth", false);
-	m_service = obs_service_create(kRtmpServiceId, "ms-stream-service", sd, nullptr);
+	t->service = obs_service_create(kRtmpServiceId, utf8("svc:" + d.uid).constData(), sd, nullptr);
 	obs_data_release(sd);
-	if (!m_service) {
+	t->output = obs_output_create("rtmp_output", utf8("stream:" + d.uid).constData(), nullptr, nullptr);
+	if (!t->service || !t->output) {
 		if (error)
-			*error = QStringLiteral("Serviço RTMP indisponível.");
+			*error = QStringLiteral("Saída RTMP indisponível.");
+		if (t->output)
+			obs_output_release(t->output);
+		if (t->service)
+			obs_service_release(t->service);
 		return false;
 	}
-
-	m_streamVideo = createVideoEncoder(s.encoder, true, QStringLiteral("stream-video"), error);
-	if (!m_streamVideo) {
-		releaseStreaming();
-		return false;
-	}
-	obs_data_t *ad = obs_data_create();
-	obs_data_set_int(ad, "bitrate", s.encoder.audioBitrateKbps);
-	m_streamAudio = obs_audio_encoder_create(audioEncoderId(), "stream-audio", ad, 0, nullptr);
-	obs_data_release(ad);
-	if (!m_streamAudio) {
+	obs_output_set_video_encoder(t->output, m_streamVideo);
+	obs_output_set_audio_encoder(t->output, m_streamAudio, 0);
+	obs_output_set_service(t->output, t->service);
+	obs_output_set_reconnect_settings(t->output, s.reconnectRetries, s.reconnectDelaySec);
+	obs_output_set_delay(t->output, uint32_t(s.delaySec), s.delayPreserve ? OBS_OUTPUT_DELAY_PRESERVE : 0);
+	connectSig(t->output, "start", &OutputManager::onStreamStart, this);
+	connectSig(t->output, "stop", &OutputManager::onStreamStop, this);
+	connectSig(t->output, "reconnect", &OutputManager::onStreamReconnect, this);
+	connectSig(t->output, "reconnect_success", &OutputManager::onStreamReconnected, this);
+	StreamTarget *raw = t.get();
+	m_targets.push_back(std::move(t));
+	if (!obs_output_start(raw->output)) {
+		const QString err = Redactor::instance().redact(QString::fromUtf8(obs_output_get_last_error(raw->output)));
 		if (error)
-			*error = QStringLiteral("Falha ao criar o codificador de áudio.");
-		releaseStreaming();
+			*error = QStringLiteral("não iniciou. %1").arg(err);
+		logError("output", QStringLiteral("“%1”: falha ao iniciar a transmissão: %2").arg(raw->name, err));
+		releaseTarget(raw);
 		return false;
 	}
-	obs_encoder_set_audio(m_streamAudio, obs_get_audio());
-
-	m_stream = obs_output_create("rtmp_output", "ms-stream", nullptr, nullptr);
-	if (!m_stream) {
-		if (error)
-			*error = QStringLiteral("Saída RTMP indisponível (plugin obs-outputs).");
-		releaseStreaming();
-		return false;
-	}
-	obs_output_set_video_encoder(m_stream, m_streamVideo);
-	obs_output_set_audio_encoder(m_stream, m_streamAudio, 0);
-	obs_output_set_service(m_stream, m_service);
-	obs_output_set_reconnect_settings(m_stream, s.reconnectRetries, s.reconnectDelaySec);
-	obs_output_set_delay(m_stream, uint32_t(s.delaySec), s.delayPreserve ? OBS_OUTPUT_DELAY_PRESERVE : 0);
-	connectSig(m_stream, "start", &OutputManager::onStreamStart, this);
-	connectSig(m_stream, "stop", &OutputManager::onStreamStop, this);
-	connectSig(m_stream, "reconnect", &OutputManager::onStreamReconnect, this);
-	connectSig(m_stream, "reconnect_success", &OutputManager::onStreamReconnected, this);
-
-	m_reconnecting = false;
-	m_lastBytes = 0;
-	m_lastBytesMs = 0;
-	if (!obs_output_start(m_stream)) {
-		const QString err = Redactor::instance().redact(QString::fromUtf8(obs_output_get_last_error(m_stream)));
-		if (error)
-			*error = QStringLiteral("A transmissão não iniciou. %1").arg(err);
-		logError("output", QStringLiteral("Falha ao iniciar transmissão: %1").arg(err));
-		releaseStreaming();
-		return false;
-	}
-	m_streamClock.start();
-	logInfo("output", QStringLiteral("Conectando a %1 (atraso %2 s)…").arg(s.server).arg(s.delaySec));
+	raw->clock.start();
+	logInfo("output", QStringLiteral("“%1”: conectando a %2 (atraso %3 s)…").arg(raw->name, d.server).arg(s.delaySec));
 	return true;
 }
 
 void OutputManager::stopStreaming(bool force)
 {
-	if (!m_stream)
-		return;
-	if (force || obs_output_reconnecting(m_stream))
-		obs_output_force_stop(m_stream);
-	else
-		obs_output_stop(m_stream);
+	for (const auto &t : m_targets) {
+		if (force || obs_output_reconnecting(t->output))
+			obs_output_force_stop(t->output);
+		else
+			obs_output_stop(t->output);
+	}
 }
 
-void OutputManager::releaseStreaming()
+void OutputManager::stopDestination(const QString &uid)
 {
-	if (m_stream) {
-		disconnectSig(m_stream, "start", &OutputManager::onStreamStart, this);
-		disconnectSig(m_stream, "stop", &OutputManager::onStreamStop, this);
-		disconnectSig(m_stream, "reconnect", &OutputManager::onStreamReconnect, this);
-		disconnectSig(m_stream, "reconnect_success", &OutputManager::onStreamReconnected, this);
-		obs_output_release(m_stream);
-		m_stream = nullptr;
+	if (StreamTarget *t = targetForUid(uid)) {
+		if (obs_output_reconnecting(t->output) || !t->connected)
+			obs_output_force_stop(t->output);
+		else
+			obs_output_stop(t->output);
 	}
+}
+
+void OutputManager::releaseTarget(StreamTarget *t)
+{
+	disconnectSig(t->output, "start", &OutputManager::onStreamStart, this);
+	disconnectSig(t->output, "stop", &OutputManager::onStreamStop, this);
+	disconnectSig(t->output, "reconnect", &OutputManager::onStreamReconnect, this);
+	disconnectSig(t->output, "reconnect_success", &OutputManager::onStreamReconnected, this);
+	obs_output_release(t->output);
+	obs_service_release(t->service);
+	m_targets.erase(std::remove_if(m_targets.begin(), m_targets.end(),
+				       [t](const std::unique_ptr<StreamTarget> &p) { return p.get() == t; }),
+			m_targets.end());
+}
+
+void OutputManager::releaseStreamEncoders()
+{
+	// Encoders are reference counted: a recording sharing them keeps its reference.
 	if (m_streamVideo)
 		obs_encoder_release(m_streamVideo);
 	if (m_streamAudio)
 		obs_encoder_release(m_streamAudio);
-	if (m_service)
-		obs_service_release(m_service);
 	m_streamVideo = nullptr;
 	m_streamAudio = nullptr;
-	m_service = nullptr;
 }
 
-void OutputManager::onStreamStart(void *data, calldata_t *)
+static quintptr outputOf(calldata_t *cd)
+{
+	return reinterpret_cast<quintptr>(calldata_ptr(cd, "output"));
+}
+
+void OutputManager::onStreamStart(void *data, calldata_t *cd)
 {
 	auto *self = static_cast<OutputManager *>(data);
-	QMetaObject::invokeMethod(self, [self] {
-		logInfo("output", "Transmissão conectada");
-		emit self->streamingStarted();
+	const quintptr out = outputOf(cd);
+	QMetaObject::invokeMethod(self, [self, out] {
+		StreamTarget *t = self->targetForOutput(out);
+		if (!t)
+			return;
+		const bool first = std::none_of(self->m_targets.begin(), self->m_targets.end(),
+						 [](const auto &o) { return o->connected; });
+		t->connected = true;
+		logInfo("output", QStringLiteral("“%1”: transmissão conectada").arg(t->name));
+		emit self->destinationStarted(t->uid, t->name);
+		if (first) {
+			self->m_anyStreamFailed = false;
+			self->m_lastStreamError.clear();
+			emit self->streamingStarted();
+		}
 	}, Qt::QueuedConnection);
 }
 
 void OutputManager::onStreamStop(void *data, calldata_t *cd)
 {
 	auto *self = static_cast<OutputManager *>(data);
+	const quintptr out = outputOf(cd);
 	const int code = int(calldata_int(cd, "code"));
 	const QString lastErr = QString::fromUtf8(calldata_string(cd, "last_error"));
 	QMetaObject::invokeMethod(
 		self,
-		[self, code, lastErr] {
+		[self, out, code, lastErr] {
+			StreamTarget *t = self->targetForOutput(out);
+			if (!t)
+				return;
 			const bool ok = code == OBS_OUTPUT_SUCCESS;
 			const QString msg = ok ? QString() : stopMessage(code, Redactor::instance().redact(lastErr));
+			const QString uid = t->uid, name = t->name;
 			if (ok)
-				logInfo("output", "Transmissão encerrada");
+				logInfo("output", QStringLiteral("“%1”: transmissão encerrada").arg(name));
 			else
-				logError("output", QStringLiteral("Transmissão interrompida: %1").arg(msg));
-			self->m_reconnecting = false;
-			// Releasing the encoders while recording shares them is safe: refs are counted.
-			self->releaseStreaming();
-			emit self->streamingStopped(ok, msg);
+				logError("output", QStringLiteral("“%1”: transmissão interrompida: %2").arg(name, msg));
+			if (!ok) {
+				self->m_anyStreamFailed = true;
+				self->m_lastStreamError = QStringLiteral("%1: %2").arg(name, msg);
+			}
+			self->releaseTarget(t);
+			emit self->destinationStopped(uid, name, ok, msg);
+			if (self->m_targets.empty()) {
+				self->releaseStreamEncoders();
+				emit self->streamingStopped(!self->m_anyStreamFailed, self->m_lastStreamError);
+			}
 		},
 		Qt::QueuedConnection);
 }
 
-void OutputManager::onStreamReconnect(void *data, calldata_t *)
+void OutputManager::onStreamReconnect(void *data, calldata_t *cd)
 {
 	auto *self = static_cast<OutputManager *>(data);
-	QMetaObject::invokeMethod(self, [self] {
-		self->m_reconnecting = true;
-		logWarn("output", "Conexão perdida; reconectando…");
-		emit self->streamReconnecting();
+	const quintptr out = outputOf(cd);
+	QMetaObject::invokeMethod(self, [self, out] {
+		if (StreamTarget *t = self->targetForOutput(out)) {
+			t->reconnecting = true;
+			logWarn("output", QStringLiteral("“%1”: conexão perdida; reconectando…").arg(t->name));
+			emit self->streamReconnecting(t->name);
+		}
 	}, Qt::QueuedConnection);
 }
 
-void OutputManager::onStreamReconnected(void *data, calldata_t *)
+void OutputManager::onStreamReconnected(void *data, calldata_t *cd)
 {
 	auto *self = static_cast<OutputManager *>(data);
-	QMetaObject::invokeMethod(self, [self] {
-		self->m_reconnecting = false;
-		logInfo("output", "Reconectado");
-		emit self->streamReconnected();
+	const quintptr out = outputOf(cd);
+	QMetaObject::invokeMethod(self, [self, out] {
+		if (StreamTarget *t = self->targetForOutput(out)) {
+			t->reconnecting = false;
+			logInfo("output", QStringLiteral("“%1”: reconectado").arg(t->name));
+			emit self->streamReconnected(t->name);
+		}
 	}, Qt::QueuedConnection);
 }
 
@@ -617,22 +740,37 @@ void OutputManager::updateStats()
 			stopRecording();
 		}
 	}
-	if (m_stream && (obs_output_active(m_stream) || obs_output_reconnecting(m_stream))) {
+	const qint64 now = QDateTime::currentMSecsSinceEpoch();
+	for (const auto &t : m_targets) {
+		DestinationStats d;
+		d.uid = t->uid;
+		d.name = t->name;
+		d.reconnecting = obs_output_reconnecting(t->output);
+		d.active = t->connected && obs_output_active(t->output) && !d.reconnecting;
+		d.connecting = !t->connected;
+		d.ms = t->clock.isValid() ? t->clock.elapsed() : 0;
+		const quint64 bytes = obs_output_get_total_bytes(t->output);
+		if (t->lastBytesMs > 0 && now > t->lastBytesMs && bytes >= t->lastBytes)
+			d.kbps = double(bytes - t->lastBytes) * 8.0 / double(now - t->lastBytesMs);
+		t->lastBytes = bytes;
+		t->lastBytesMs = now;
+		d.dropped = obs_output_get_frames_dropped(t->output);
+		d.totalFrames = obs_output_get_total_frames(t->output);
+		d.dropPercent = d.totalFrames > 0 ? 100.0 * d.dropped / d.totalFrames : 0.0;
+		d.congestion = obs_output_get_congestion(t->output);
 		s.streaming = true;
-		s.reconnecting = obs_output_reconnecting(m_stream);
-		s.streamingMs = m_streamClock.elapsed();
-		const quint64 bytes = obs_output_get_total_bytes(m_stream);
-		const qint64 now = QDateTime::currentMSecsSinceEpoch();
-		if (m_lastBytesMs > 0 && now > m_lastBytesMs && bytes >= m_lastBytes)
-			s.streamKbps = double(bytes - m_lastBytes) * 8.0 / double(now - m_lastBytesMs);
-		m_lastBytes = bytes;
-		m_lastBytesMs = now;
-		s.streamDropped = obs_output_get_frames_dropped(m_stream);
-		s.streamTotalFrames = obs_output_get_total_frames(m_stream);
-		s.streamDropPercent = s.streamTotalFrames > 0 ? 100.0 * s.streamDropped / s.streamTotalFrames : 0.0;
-		s.congestion = obs_output_get_congestion(m_stream);
-		s.delaySec = int(obs_output_get_active_delay(m_stream));
+		s.reconnecting |= d.reconnecting;
+		s.streamingMs = std::max(s.streamingMs, d.ms);
+		s.streamKbps += d.kbps;
+		s.streamDropped += d.dropped;
+		s.streamTotalFrames += d.totalFrames;
+		s.congestion = std::max(s.congestion, d.congestion);
+		s.delaySec = std::max(s.delaySec, int(obs_output_get_active_delay(t->output)));
+		if (d.active)
+			++s.destinationsLive;
+		s.destinations.append(d);
 	}
+	s.streamDropPercent = s.streamTotalFrames > 0 ? 100.0 * s.streamDropped / s.streamTotalFrames : 0.0;
 	m_stats = s;
 	emit statsUpdated(s);
 }

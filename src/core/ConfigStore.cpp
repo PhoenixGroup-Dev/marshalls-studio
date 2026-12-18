@@ -132,6 +132,15 @@ QJsonObject ConfigStore::migrate(QJsonObject doc, QStringList *notes)
 		version = 2;
 	}
 
+	// v2 → v3: a single stream destination becomes a list of destinations
+	// (simultaneous live on several platforms). The stored key keeps its name.
+	if (version < 3) {
+		doc.insert("stream", StreamSettings::upgradeLegacy(doc.value("stream").toObject()));
+		if (notes)
+			notes->append(QStringLiteral("Configuração migrada para o formato 3 (vários destinos de transmissão)."));
+		version = 3;
+	}
+
 	doc.insert("schema_version", version);
 	return doc;
 }

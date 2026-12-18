@@ -528,11 +528,57 @@ RecordingSettings RecordingSettings::fromJson(const QJsonObject &o)
 	return r;
 }
 
+QJsonObject StreamDestination::toJson() const
+{
+	return QJsonObject{{"uid", uid},       {"name", name},     {"platform", platform},
+			   {"server", server}, {"key_ref", keyRef}, {"enabled", enabled}};
+}
+
+StreamDestination StreamDestination::fromJson(const QJsonObject &o)
+{
+	StreamDestination d;
+	d.uid = getStr(o, "uid");
+	if (d.uid.isEmpty())
+		d.uid = newUid("dst");
+	d.name = getStr(o, "name");
+	d.platform = getStr(o, "platform", "custom");
+	d.server = getStr(o, "server");
+	d.keyRef = getStr(o, "key_ref");
+	if (d.keyRef.isEmpty())
+		d.keyRef = QStringLiteral("stream-key-") + d.uid;
+	d.enabled = getBool(o, "enabled", true);
+	return d;
+}
+
+QJsonObject StreamSettings::upgradeLegacy(QJsonObject o)
+{
+	if (o.contains("destinations"))
+		return o;
+	QJsonArray list;
+	const QString server = o.value("server").toString();
+	const QString platform = o.value("platform").toString("custom");
+	if (!server.isEmpty() || platform != QLatin1String("custom")) {
+		// The previous single key keeps its secret name, so it is not lost.
+		list.append(QJsonObject{{"uid", "dst-main"},
+					{"name", platform == QLatin1String("custom") ? QStringLiteral("Principal") : platform},
+					{"platform", platform},
+					{"server", server},
+					{"key_ref", o.value("key_ref").toString("stream-key")},
+					{"enabled", true}});
+	}
+	o.insert("destinations", list);
+	o.remove("server");
+	o.remove("platform");
+	o.remove("key_ref");
+	return o;
+}
+
 QJsonObject StreamSettings::toJson() const
 {
-	return QJsonObject{{"platform", platform},
-			   {"server", server},
-			   {"key_ref", keyRef},
+	QJsonArray list;
+	for (const auto &d : destinations)
+		list.append(d.toJson());
+	return QJsonObject{{"destinations", list},
 			   {"encoder", encoder.toJson()},
 			   {"delay_s", delaySec},
 			   {"delay_preserve", delayPreserve},
@@ -540,18 +586,51 @@ QJsonObject StreamSettings::toJson() const
 			   {"reconnect_delay_s", reconnectDelaySec}};
 }
 
-StreamSettings StreamSettings::fromJson(const QJsonObject &o)
+StreamSettings StreamSettings::fromJson(const QJsonObject &in)
 {
+	const QJsonObject o = upgradeLegacy(in);
 	StreamSettings s;
-	s.platform = getStr(o, "platform", "custom");
-	s.server = getStr(o, "server");
-	s.keyRef = getStr(o, "key_ref", "stream-key");
+	QStringList seen;
+	for (const auto &v : o.value("destinations").toArray()) {
+		if (!v.isObject() || s.destinations.size() >= kMaxDestinations)
+			continue;
+		StreamDestination d = StreamDestination::fromJson(v.toObject());
+		if (seen.contains(d.uid))
+			d.uid = newUid("dst");
+		seen.append(d.uid);
+		s.destinations.append(d);
+	}
 	s.encoder = EncoderSettings::fromJson(o.value("encoder").toObject());
 	s.delaySec = clampInt(o, "delay_s", 0, 0, 120);
 	s.delayPreserve = getBool(o, "delay_preserve", true);
 	s.reconnectRetries = clampInt(o, "reconnect_retries", 20, 0, 1000);
 	s.reconnectDelaySec = clampInt(o, "reconnect_delay_s", 3, 1, 60);
 	return s;
+}
+
+StreamDestination *StreamSettings::findDestination(const QString &uid)
+{
+	for (auto &d : destinations)
+		if (d.uid == uid)
+			return &d;
+	return nullptr;
+}
+
+const StreamDestination *StreamSettings::findDestination(const QString &uid) const
+{
+	for (const auto &d : destinations)
+		if (d.uid == uid)
+			return &d;
+	return nullptr;
+}
+
+QVector<StreamDestination> StreamSettings::enabledDestinations() const
+{
+	QVector<StreamDestination> out;
+	for (const auto &d : destinations)
+		if (d.enabled)
+			out.append(d);
+	return out;
 }
 
 QJsonObject TransitionSettings::toJson() const

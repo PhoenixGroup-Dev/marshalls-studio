@@ -102,24 +102,32 @@ bool Studio::start(const QString &profileName, const EngineInit &initIn, QString
 		emitAlert(ok ? AlertLevel::Info : AlertLevel::Error,
 			  ok ? QStringLiteral("Cópia MP4 criada: %1").arg(p) : err);
 	});
-	connect(&out, &OutputManager::streamingStarted, this, [this] {
-		emitAlert(AlertLevel::Info, QStringLiteral("Transmissão no ar"));
-		emit streamingChanged(true);
-	});
-	connect(&out, &OutputManager::streamingStopped, this, [this](bool ok, const QString &err) {
-		if (!ok)
-			emitAlert(AlertLevel::Error, QStringLiteral("Transmissão interrompida: %1").arg(err));
-		else
-			emitAlert(AlertLevel::Info, QStringLiteral("Transmissão encerrada"));
+	connect(&out, &OutputManager::streamingStarted, this, [this] { emit streamingChanged(true); });
+	connect(&out, &OutputManager::streamingStopped, this, [this](bool, const QString &) {
+		emitAlert(AlertLevel::Info, QStringLiteral("Transmissão encerrada em todos os destinos"));
 		emit streamingChanged(false);
 	});
-	connect(&out, &OutputManager::streamReconnecting, this, [this] {
-		emitAlert(AlertLevel::Warning, QStringLiteral("Conexão perdida — reconectando…"));
-		emit streamReconnecting(true);
+	connect(&out, &OutputManager::destinationStarted, this, [this](const QString &, const QString &name) {
+		emitAlert(AlertLevel::Info, QStringLiteral("No ar em %1").arg(name));
+		emit destinationsChanged();
 	});
-	connect(&out, &OutputManager::streamReconnected, this, [this] {
-		emitAlert(AlertLevel::Info, QStringLiteral("Transmissão reconectada"));
+	connect(&out, &OutputManager::destinationStopped, this,
+		[this](const QString &, const QString &name, bool ok, const QString &err) {
+			if (ok)
+				emitAlert(AlertLevel::Info, QStringLiteral("Transmissão encerrada em %1").arg(name));
+			else
+				emitAlert(AlertLevel::Error, QStringLiteral("Transmissão interrompida em %1: %2").arg(name, err));
+			emit destinationsChanged();
+		});
+	connect(&out, &OutputManager::streamReconnecting, this, [this](const QString &name) {
+		emitAlert(AlertLevel::Warning, QStringLiteral("%1: conexão perdida — reconectando…").arg(name));
+		emit streamReconnecting(true);
+		emit destinationsChanged();
+	});
+	connect(&out, &OutputManager::streamReconnected, this, [this](const QString &name) {
+		emitAlert(AlertLevel::Info, QStringLiteral("%1: reconectado").arg(name));
 		emit streamReconnecting(false);
+		emit destinationsChanged();
 	});
 	connect(&out, &OutputManager::warning, this, [this](const QString &m) { emitAlert(AlertLevel::Warning, m); });
 	connect(&out, &OutputManager::statsUpdated, this, &Studio::statsUpdated);
@@ -158,9 +166,7 @@ void Studio::applyProfileToEngine()
 		m_engine.setLowerThird(lt);
 	for (const auto &o : m_profile.overlays)
 		m_engine.setOverlay(o);
-	m_streamKeyCache = m_secrets.get(m_profile.stream.keyRef);
-	if (!m_streamKeyCache.isEmpty())
-		Redactor::instance().addSecret(m_streamKeyCache);
+	loadStreamKeys();
 	for (const auto &w : audioWarnings())
 		emitAlert(AlertLevel::Warning, w);
 	emit contentChanged();
@@ -739,18 +745,44 @@ bool Studio::isRecording() const
 	return const_cast<Studio *>(this)->m_engine.outputs().isRecording();
 }
 
+void Studio::loadStreamKeys()
+{
+	m_streamKeys.clear();
+	for (const auto &d : m_profile.stream.destinations) {
+		const QString key = m_secrets.get(d.keyRef);
+		if (!key.isEmpty()) {
+			m_streamKeys.insert(d.uid, key);
+			Redactor::instance().addSecret(key);
+		}
+	}
+}
+
 bool Studio::startStreaming(QString *error)
 {
 	QString err;
-	const bool ok = m_engine.outputs().startStreaming(m_profile.stream, m_streamKeyCache, &err);
-	if (!ok) {
-		emitAlert(AlertLevel::Error, err);
-		if (error)
-			*error = err;
-	} else {
+	const bool ok = m_engine.outputs().startStreaming(m_profile.stream, m_streamKeys, &err);
+	if (!err.isEmpty())
+		emitAlert(ok ? AlertLevel::Warning : AlertLevel::Error, err);
+	if (error)
+		*error = err;
+	if (ok)
 		emit streamingChanged(true);
-	}
+	emit destinationsChanged();
 	return ok;
+}
+
+bool Studio::startDestination(const QString &uid, QString *error)
+{
+	QString err;
+	const bool ok = m_engine.outputs().startDestination(m_profile.stream, uid, m_streamKeys.value(uid), &err);
+	if (!err.isEmpty())
+		emitAlert(AlertLevel::Error, err);
+	if (error)
+		*error = err;
+	if (ok)
+		emit streamingChanged(true);
+	emit destinationsChanged();
+	return ok && m_engine.outputs().isDestinationRunning(uid);
 }
 
 void Studio::stopStreaming()
@@ -758,25 +790,45 @@ void Studio::stopStreaming()
 	m_engine.outputs().stopStreaming();
 }
 
+void Studio::stopDestination(const QString &uid)
+{
+	m_engine.outputs().stopDestination(uid);
+}
+
 bool Studio::isStreaming() const
 {
 	return const_cast<Studio *>(this)->m_engine.outputs().isStreaming();
 }
 
-void Studio::setStreamKey(const QString &key)
+bool Studio::isDestinationRunning(const QString &uid) const
 {
-	if (!m_streamKeyCache.isEmpty())
-		Redactor::instance().removeSecret(m_streamKeyCache);
-	m_streamKeyCache = key.trimmed();
-	Redactor::instance().addSecret(m_streamKeyCache);
+	return const_cast<Studio *>(this)->m_engine.outputs().isDestinationRunning(uid);
+}
+
+void Studio::setStreamKey(const QString &uid, const QString &key)
+{
+	const StreamDestination *d = m_profile.stream.findDestination(uid);
+	if (!d)
+		return;
+	const QString old = m_streamKeys.value(uid);
+	if (!old.isEmpty())
+		Redactor::instance().removeSecret(old);
+	const QString k = key.trimmed();
 	QString err;
-	if (!m_secrets.set(m_profile.stream.keyRef, m_streamKeyCache, &err))
+	if (k.isEmpty()) {
+		m_streamKeys.remove(uid);
+		m_secrets.remove(d->keyRef);
+		return;
+	}
+	m_streamKeys.insert(uid, k);
+	Redactor::instance().addSecret(k);
+	if (!m_secrets.set(d->keyRef, k, &err))
 		emitAlert(AlertLevel::Error, QStringLiteral("Não foi possível salvar a chave: %1").arg(err));
 }
 
-QString Studio::streamKey() const
+QString Studio::streamKey(const QString &uid) const
 {
-	return m_streamKeyCache;
+	return m_streamKeys.value(uid);
 }
 
 // ---------------------------------------------------------------------------
@@ -813,6 +865,12 @@ void Studio::setRecordingSettings(const RecordingSettings &r)
 
 void Studio::setStreamSettings(const StreamSettings &s)
 {
+	// Forget the keys of destinations that were removed.
+	for (const auto &old : m_profile.stream.destinations)
+		if (!s.findDestination(old.uid)) {
+			m_secrets.remove(old.keyRef);
+			m_streamKeys.remove(old.uid);
+		}
 	m_profile.stream = s;
 	markDirty();
 	emit settingsChanged();

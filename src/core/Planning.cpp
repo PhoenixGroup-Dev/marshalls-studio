@@ -36,6 +36,8 @@ const QVector<PlatformPreset> &platformPresets()
 		 false, 2},
 		{"twitch", "Twitch", {"rtmp://live.twitch.tv/app"}, 6000, false, 2},
 		{"facebook", "Facebook Live", {"rtmps://live-api-s.facebook.com:443/rtmp/"}, 8000, true, 2},
+		// Instagram shows the server and a new key per live in its Live Producer.
+		{"instagram", "Instagram Live", {"rtmps://live-upload.instagram.com:443/rtmp/"}, 6000, true, 2},
 		{"custom", QStringLiteral("Servidor personalizado (RTMP/RTMPS)"), {}, 0, false, 2},
 	};
 	return presets;
@@ -49,13 +51,14 @@ const PlatformPreset *findPlatform(const QString &id)
 	return nullptr;
 }
 
-QVector<ValidationIssue> validateStream(const StreamSettings &s, const QString &key, const VideoSettings &video)
+QVector<ValidationIssue> validateDestination(const StreamSettings &s, const StreamDestination &d, const QString &key,
+					     const VideoSettings &video)
 {
 	using S = ValidationIssue::Severity;
 	QVector<ValidationIssue> out;
-	const QUrl url(s.server.trimmed());
+	const QUrl url(d.server.trimmed());
 	const QString scheme = url.scheme().toLower();
-	if (s.server.trimmed().isEmpty())
+	if (d.server.trimmed().isEmpty())
 		out.append({S::Error, QStringLiteral("Informe a URL do servidor.")});
 	else if (scheme != "rtmp" && scheme != "rtmps")
 		out.append({S::Error, QStringLiteral("Protocolo não suportado: use rtmp:// ou rtmps://.")});
@@ -64,10 +67,10 @@ QVector<ValidationIssue> validateStream(const StreamSettings &s, const QString &
 
 	if (key.trimmed().isEmpty())
 		out.append({S::Error, QStringLiteral("Informe a chave de transmissão.")});
-	else if (!key.isEmpty() && s.server.contains(key))
+	else if (d.server.contains(key))
 		out.append({S::Warning, QStringLiteral("A chave parece estar também na URL do servidor.")});
 
-	const PlatformPreset *p = findPlatform(s.platform);
+	const PlatformPreset *p = findPlatform(d.platform);
 	if (p) {
 		if (p->requiresRtmps && scheme == "rtmp")
 			out.append({S::Error, QStringLiteral("%1 exige RTMPS.").arg(p->label)});
@@ -78,6 +81,39 @@ QVector<ValidationIssue> validateStream(const StreamSettings &s, const QString &
 		if (s.encoder.keyframeSec == 0 || s.encoder.keyframeSec > p->keyframeSec)
 			out.append({S::Warning, QStringLiteral("Intervalo de keyframe recomendado: %1 s.").arg(p->keyframeSec)});
 	}
+	if (d.platform == QLatin1String("instagram")) {
+		out.append({S::Warning, QStringLiteral("Instagram gera uma chave nova a cada live: atualize-a antes de transmitir.")});
+		if (video.outputWidth > video.outputHeight)
+			out.append({S::Warning, QStringLiteral("Instagram é vertical: a imagem horizontal aparecerá com faixas ou cortada.")});
+	}
+	return out;
+}
+
+int requiredUploadKbps(const StreamSettings &s)
+{
+	return int(s.enabledDestinations().size()) * (s.encoder.videoBitrateKbps + s.encoder.audioBitrateKbps);
+}
+
+QVector<ValidationIssue> validateStream(const StreamSettings &s, const QMap<QString, QString> &keys,
+					const VideoSettings &video)
+{
+	using S = ValidationIssue::Severity;
+	QVector<ValidationIssue> out;
+	const auto enabled = s.enabledDestinations();
+	if (enabled.isEmpty()) {
+		out.append({S::Error, QStringLiteral("Nenhum destino de transmissão ativo.")});
+		return out;
+	}
+	QStringList targets;
+	for (const auto &d : enabled) {
+		const QString label = d.name.isEmpty() ? d.platform : d.name;
+		for (const auto &i : validateDestination(s, d, keys.value(d.uid), video))
+			out.append({i.severity, QStringLiteral("%1: %2").arg(label, i.message)});
+		const QString target = d.server.trimmed() + QLatin1Char('|') + keys.value(d.uid).trimmed();
+		if (!keys.value(d.uid).trimmed().isEmpty() && targets.contains(target))
+			out.append({S::Error, QStringLiteral("%1: mesmo servidor e chave de outro destino.").arg(label)});
+		targets.append(target);
+	}
 	if (s.encoder.rateControl == RateControl::CRF)
 		out.append({S::Warning, QStringLiteral("CRF não é adequado para transmissão; será usado CBR.")});
 	const double pixelsPerSec = double(video.outputWidth) * video.outputHeight * video.fpsNum / video.fpsDen;
@@ -86,7 +122,12 @@ QVector<ValidationIssue> validateStream(const StreamSettings &s, const QString &
 		out.append({S::Warning, QStringLiteral("Bitrate baixo para %1x%2: a imagem pode ficar pixelada.")
 					      .arg(video.outputWidth)
 					      .arg(video.outputHeight)});
-	if (s.delaySec > 0 && s.delaySec * (s.encoder.videoBitrateKbps + s.encoder.audioBitrateKbps) / 8 > 512 * 1024)
+	if (enabled.size() > 1)
+		out.append({S::Warning, QStringLiteral("%1 destinos: a internet precisa de ~%2 Mb/s de upload estável "
+						       "(o vídeo é codificado uma vez só; o envio é multiplicado).")
+					      .arg(enabled.size())
+					      .arg(requiredUploadKbps(s) * 1.3 / 1000.0, 0, 'f', 1)});
+	if (s.delaySec > 0 && s.delaySec * requiredUploadKbps(s) / 8 > 512 * 1024)
 		out.append({S::Warning, QStringLiteral("Atraso longo com bitrate alto consome muita memória.")});
 	return out;
 }

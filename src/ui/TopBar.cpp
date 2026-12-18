@@ -123,6 +123,16 @@ TopBar::TopBar(Studio *studio, QWidget *parent) : QWidget(parent), m_studio(stud
 	outputBlock(m_liveTime, m_liveInfo, m_live, QStringLiteral("TRANSMITIR"));
 	connect(m_rec, &QPushButton::clicked, this, &TopBar::recordToggleRequested);
 	connect(m_live, &QPushButton::clicked, this, &TopBar::streamToggleRequested);
+	// Per-destination control (start/stop one platform while the others stay live).
+	m_destinations = new QToolButton;
+	m_destinations->setArrowType(Qt::DownArrow);
+	m_destinations->setFixedSize(22, 30);
+	m_destinations->setFocusPolicy(Qt::NoFocus);
+	m_destinations->setToolTip(QStringLiteral("Destinos da transmissão"));
+	h->insertWidget(h->indexOf(m_live) + 1, m_destinations);
+	connect(m_destinations, &QToolButton::clicked, this, [this] {
+		emit destinationsMenuRequested(m_destinations->mapToGlobal(QPoint(0, m_destinations->height())));
+	});
 
 	m_settings = new QToolButton;
 	m_settings->setIcon(Icons::icon(Icon::Gear, theme::text2, 18));
@@ -148,6 +158,8 @@ TopBar::TopBar(Studio *studio, QWidget *parent) : QWidget(parent), m_studio(stud
 	connect(studio, &Studio::recordingChanged, this, &TopBar::refreshOutputs);
 	connect(studio, &Studio::streamingChanged, this, &TopBar::refreshOutputs);
 	connect(studio, &Studio::streamReconnecting, this, &TopBar::refreshOutputs);
+	connect(studio, &Studio::destinationsChanged, this, &TopBar::refreshOutputs);
+	connect(studio, &Studio::settingsChanged, this, &TopBar::refreshOutputs);
 	connect(studio, &Studio::profileLoaded, this, &TopBar::refreshProfiles);
 	refreshProfiles();
 	refreshOutputs();
@@ -195,7 +207,9 @@ void TopBar::refreshOutputs()
 	if (!live) {
 		m_liveTime->setText(QStringLiteral("--:--:--"));
 		m_liveTime->setStyleSheet(QStringLiteral("color:%1").arg(theme::hex(theme::text3)));
-		m_liveInfo->setText(QStringLiteral("AO VIVO"));
+		const int n = int(m_studio->profile().stream.enabledDestinations().size());
+		m_liveInfo->setText(n > 1 ? QStringLiteral("AO VIVO · %1 destinos").arg(n) : QStringLiteral("AO VIVO"));
+		m_liveInfo->setToolTip(QString());
 	}
 }
 
@@ -225,10 +239,21 @@ void TopBar::updateStats(const OutputStats &s)
 	if (s.streaming) {
 		m_liveTime->setText(s.reconnecting ? QStringLiteral("RECONECT.") : clock(s.streamingMs));
 		m_liveTime->setStyleSheet(QStringLiteral("color:%1").arg(theme::hex(s.reconnecting ? theme::warning : theme::program)));
-		QString info = QStringLiteral("%1 kb/s · perdidos %2 (%3%)")
+		QString info = QStringLiteral("%1/%2 no ar · %3 kb/s · perdidos %4 (%5%)")
+				       .arg(s.destinationsLive)
+				       .arg(s.destinations.size())
 				       .arg(int(s.streamKbps))
 				       .arg(s.streamDropped)
 				       .arg(s.streamDropPercent, 0, 'f', 1);
+		QStringList tip;
+		for (const auto &d : s.destinations)
+			tip << QStringLiteral("%1: %2").arg(d.name,
+							    d.reconnecting ? QStringLiteral("reconectando")
+							    : d.active     ? QStringLiteral("no ar, %1 kb/s, perdidos %2%")
+									 .arg(int(d.kbps))
+									 .arg(d.dropPercent, 0, 'f', 1)
+									   : QStringLiteral("conectando…"));
+		m_liveInfo->setToolTip(tip.join('\n'));
 		if (s.delaySec > 0)
 			info += QStringLiteral(" · atraso %1 s").arg(s.delaySec);
 		m_liveInfo->setText(info);

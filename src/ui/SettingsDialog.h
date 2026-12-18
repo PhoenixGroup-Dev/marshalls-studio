@@ -5,10 +5,12 @@
 #include "StudioConfig.h"
 
 #include <QDialog>
+#include <QMap>
 
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QListWidget;
 class QLineEdit;
 class QSpinBox;
 class QTabWidget;
@@ -54,8 +56,18 @@ private:
 	QCheckBox *m_recRemux, *m_recIsolated, *m_recShare;
 	QLabel *m_diskLabel;
 	// streaming
+	QListWidget *m_destList;
+	QLineEdit *m_destName;
 	QComboBox *m_platform, *m_server, *m_streamEncoder;
 	QLineEdit *m_key;
+	QVector<StreamDestination> m_dests;   // working copy
+	QMap<QString, QString> m_destKeys;    // uid -> key (working copy)
+	int m_destRow = -1;
+	bool m_loadingDest = false;
+	QWidget *m_destEditor;
+	void rebuildDestinationList();
+	void loadDestination(int row);
+	void storeDestination();
 	QSpinBox *m_streamBitrate, *m_streamAudio, *m_keyint, *m_delay, *m_retries, *m_retryDelay;
 	QCheckBox *m_delayPreserve;
 	QLabel *m_streamIssues;

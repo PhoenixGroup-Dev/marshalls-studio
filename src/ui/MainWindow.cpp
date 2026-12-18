@@ -24,6 +24,7 @@
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QKeySequenceEdit>
+#include <QMenu>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
@@ -108,6 +109,7 @@ MainWindow::MainWindow(Studio *studio, QWidget *parent) : QMainWindow(parent), m
 
 	connect(m_top, &TopBar::recordToggleRequested, this, &MainWindow::toggleRecording);
 	connect(m_top, &TopBar::streamToggleRequested, this, &MainWindow::toggleStreaming);
+	connect(m_top, &TopBar::destinationsMenuRequested, this, &MainWindow::showDestinationsMenu);
 	connect(m_top, &TopBar::settingsRequested, this, &MainWindow::openSettings);
 	connect(m_top, &TopBar::profileSwitchRequested, this, &MainWindow::switchProfile);
 	connect(m_top, &TopBar::newProfileRequested, this, &MainWindow::newProfile);
@@ -401,23 +403,80 @@ void MainWindow::toggleRecording()
 void MainWindow::toggleStreaming()
 {
 	if (m_studio->isStreaming()) {
+		const int n = int(m_studio->engine().outputs().runningDestinations().size());
 		QMessageBox box(QMessageBox::Warning, QStringLiteral("Encerrar transmissão"),
-				QStringLiteral("Encerrar a transmissão AO VIVO agora?\nO público deixará de receber o sinal."),
+				n > 1 ? QStringLiteral("Encerrar a transmissão AO VIVO em todos os %1 destinos agora?\n"
+						       "O público deixará de receber o sinal.\n\n"
+						       "Para encerrar só um destino, use a seta ao lado do botão.")
+					      .arg(n)
+				      : QStringLiteral("Encerrar a transmissão AO VIVO agora?\nO público deixará de receber o sinal."),
 				QMessageBox::Yes | QMessageBox::Cancel, this);
 		box.setDefaultButton(QMessageBox::Cancel);
-		box.button(QMessageBox::Yes)->setText(QStringLiteral("Encerrar transmissão"));
+		box.button(QMessageBox::Yes)->setText(n > 1 ? QStringLiteral("Encerrar todos") : QStringLiteral("Encerrar transmissão"));
 		if (box.exec() == QMessageBox::Yes)
 			m_studio->stopStreaming();
 		return;
 	}
-	if (m_studio->profile().stream.server.trimmed().isEmpty() || m_studio->streamKey().isEmpty()) {
+	auto ready = [this] {
+		for (const auto &d : m_studio->profile().stream.enabledDestinations())
+			if (!d.server.trimmed().isEmpty() && !m_studio->streamKey(d.uid).isEmpty())
+				return true;
+		return false;
+	};
+	if (!ready()) {
 		openSettings(SettingsDialog::Streaming);
-		if (m_studio->profile().stream.server.trimmed().isEmpty() || m_studio->streamKey().isEmpty())
+		if (!ready())
 			return;
 	}
 	QString err;
-	if (!m_studio->startStreaming(&err))
+	const bool ok = m_studio->startStreaming(&err);
+	if (!ok)
 		QMessageBox::warning(this, QStringLiteral("Transmissão"), err);
+	else if (!err.isEmpty())
+		QMessageBox::warning(this, QStringLiteral("Transmissão"),
+				     QStringLiteral("Alguns destinos não iniciaram (os demais seguem no ar):\n\n%1").arg(err));
+}
+
+void MainWindow::showDestinationsMenu(const QPoint &globalPos)
+{
+	QMenu menu;
+	const auto &dests = m_studio->profile().stream.destinations;
+	const OutputStats st = m_studio->engine().outputs().stats();
+	if (dests.isEmpty())
+		menu.addAction(QStringLiteral("Nenhum destino configurado"))->setEnabled(false);
+	for (const auto &d : dests) {
+		const QString name = d.name.isEmpty() ? d.platform : d.name;
+		const bool running = m_studio->isDestinationRunning(d.uid);
+		QString state = running ? QStringLiteral("conectando…") : QStringLiteral("fora do ar");
+		for (const auto &ds : st.destinations)
+			if (ds.uid == d.uid)
+				state = ds.reconnecting ? QStringLiteral("reconectando")
+					: ds.active	? QStringLiteral("NO AR · %1 kb/s").arg(int(ds.kbps))
+							: QStringLiteral("conectando…");
+		QMenu *sub = menu.addMenu(QStringLiteral("%1 — %2").arg(name, state));
+		const QString uid = d.uid;
+		if (running) {
+			connect(sub->addAction(QStringLiteral("Encerrar só este destino…")), &QAction::triggered, this, [this, uid, name] {
+				QMessageBox box(QMessageBox::Warning, QStringLiteral("Encerrar destino"),
+						QStringLiteral("Encerrar a transmissão em %1? Os outros destinos continuam no ar.").arg(name),
+						QMessageBox::Yes | QMessageBox::Cancel, this);
+				box.setDefaultButton(QMessageBox::Cancel);
+				box.button(QMessageBox::Yes)->setText(QStringLiteral("Encerrar %1").arg(name));
+				if (box.exec() == QMessageBox::Yes)
+					m_studio->stopDestination(uid);
+			});
+		} else {
+			connect(sub->addAction(QStringLiteral("Iniciar só este destino")), &QAction::triggered, this, [this, uid] {
+				QString err;
+				if (!m_studio->startDestination(uid, &err) && !err.isEmpty())
+					QMessageBox::warning(this, QStringLiteral("Transmissão"), err);
+			});
+		}
+	}
+	menu.addSeparator();
+	connect(menu.addAction(QStringLiteral("Configurar destinos…")), &QAction::triggered, this,
+		[this] { openSettings(SettingsDialog::Streaming); });
+	menu.exec(globalPos);
 }
 
 void MainWindow::openSettings(int tab)

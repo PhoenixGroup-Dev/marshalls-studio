@@ -16,7 +16,7 @@
 namespace ms {
 
 // Bump when the on-disk format changes; add a step to ConfigStore::migrate().
-constexpr int kSchemaVersion = 2;
+constexpr int kSchemaVersion = 3;
 
 enum class SourceKind {
 	Camera,       // USB/webcam/capture device (dshow / v4l2)
@@ -226,17 +226,34 @@ struct RecordingSettings {
 	static RecordingSettings fromJson(const QJsonObject &o);
 };
 
-struct StreamSettings {
-	QString platform = "custom"; // youtube | twitch | facebook | custom
+// One live destination (YouTube, Facebook, Instagram, ...). All enabled
+// destinations receive the same encoded program (encoded once).
+struct StreamDestination {
+	QString uid;
+	QString name;                // operator label, e.g. "YouTube"
+	QString platform = "custom"; // youtube | facebook | instagram | twitch | custom
 	QString server;
-	QString keyRef = "stream-key"; // name in SecretStore; never the key itself
-	EncoderSettings encoder;
+	QString keyRef;              // name in SecretStore; never the key itself
+	bool enabled = true;
+	QJsonObject toJson() const;
+	static StreamDestination fromJson(const QJsonObject &o);
+};
+
+struct StreamSettings {
+	static constexpr int kMaxDestinations = 4;
+	QVector<StreamDestination> destinations;
+	EncoderSettings encoder;     // shared by every destination
 	int delaySec = 0;          // intentional output delay (stream only)
 	bool delayPreserve = true; // keep delay on reconnect
 	int reconnectRetries = 20;
 	int reconnectDelaySec = 3;
 	QJsonObject toJson() const;
 	static StreamSettings fromJson(const QJsonObject &o);
+	StreamDestination *findDestination(const QString &uid);
+	const StreamDestination *findDestination(const QString &uid) const;
+	QVector<StreamDestination> enabledDestinations() const;
+	// Converts the single-destination format (schema <= 2) to a destination list.
+	static QJsonObject upgradeLegacy(QJsonObject o);
 };
 
 enum class TransitionType { Cut, Fade, FadeToBlack /*program bus only*/, Slide, Swipe };

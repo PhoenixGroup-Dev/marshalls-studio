@@ -24,7 +24,9 @@
 #include <QHeaderView>
 #include <QKeySequenceEdit>
 #include <QLabel>
+#include <QGroupBox>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -258,30 +260,43 @@ void SettingsDialog::updateDiskEstimate()
 QWidget *SettingsDialog::buildStreaming()
 {
 	const StreamSettings &s = m_studio->profile().stream;
+	m_dests = s.destinations;
+	for (const auto &d : m_dests)
+		m_destKeys.insert(d.uid, m_studio->streamKey(d.uid));
+
 	auto *w = new QWidget;
-	auto *f = new QFormLayout(w);
+	auto *outer = new QVBoxLayout(w);
+
+	// ---- destinations -------------------------------------------------------
+	auto *destBox = new QGroupBox(QStringLiteral("Destinos (transmitidos ao mesmo tempo; o vídeo é codificado uma vez só)"));
+	auto *dh = new QHBoxLayout(destBox);
+	auto *listCol = new QVBoxLayout;
+	m_destList = new QListWidget;
+	m_destList->setMaximumWidth(220);
+	m_destList->setToolTip(QStringLiteral("Marque os destinos que entram no ar ao clicar em TRANSMITIR"));
+	listCol->addWidget(m_destList, 1);
+	auto *listBtns = new QHBoxLayout;
+	auto *add = new QPushButton(QStringLiteral("Adicionar"));
+	auto *remove = new QPushButton(QStringLiteral("Remover"));
+	listBtns->addWidget(add);
+	listBtns->addWidget(remove);
+	listCol->addLayout(listBtns);
+	dh->addLayout(listCol);
+
+	m_destEditor = new QWidget;
+	auto *f = new QFormLayout(m_destEditor);
+	m_destName = new QLineEdit;
+	m_destName->setPlaceholderText(QStringLiteral("ex.: YouTube do canal"));
+	f->addRow(QStringLiteral("Nome"), m_destName);
 	m_platform = new QComboBox;
 	for (const auto &p : platformPresets())
 		m_platform->addItem(p.label, p.id);
-	m_platform->setCurrentIndex(std::max(0, m_platform->findData(s.platform)));
-	f->addRow(QStringLiteral("Destino"), m_platform);
+	f->addRow(QStringLiteral("Plataforma"), m_platform);
 	m_server = new QComboBox;
 	m_server->setEditable(true);
 	f->addRow(QStringLiteral("Servidor (URL)"), m_server);
-	auto fillServers = [this](const QString &keep) {
-		const PlatformPreset *p = findPlatform(m_platform->currentData().toString());
-		m_server->clear();
-		if (p)
-			m_server->addItems(p->servers);
-		m_server->setCurrentText(keep.isEmpty() && p && !p->servers.isEmpty() ? p->servers.first() : keep);
-	};
-	fillServers(s.server);
-	connect(m_platform, &QComboBox::currentIndexChanged, this, [this, fillServers] {
-		fillServers({});
-		validateStream();
-	});
 	auto *keyRow = new QHBoxLayout;
-	m_key = new QLineEdit(m_studio->streamKey());
+	m_key = new QLineEdit;
 	m_key->setEchoMode(QLineEdit::Password);
 	auto *show = new QPushButton(QStringLiteral("Mostrar"));
 	show->setCheckable(true);
@@ -290,54 +305,189 @@ QWidget *SettingsDialog::buildStreaming()
 	keyRow->addWidget(m_key, 1);
 	keyRow->addWidget(show);
 	f->addRow(QStringLiteral("Chave de transmissão"), keyRow);
-	f->addRow(hint(SecretStore::isEncrypted()
-			       ? QStringLiteral("A chave é guardada criptografada (DPAPI do Windows, por usuário), fora do "
-						"perfil, e é omitida dos logs.")
-			       : QStringLiteral("Neste sistema a chave é guardada em arquivo acessível só ao usuário (sem "
-						"criptografia), fora do perfil, e é omitida dos logs.")));
+	f->addRow(hint(QStringLiteral("Instagram e Facebook costumam gerar uma chave nova a cada live: cole a chave atual "
+				      "antes de transmitir. ")
+		       + (SecretStore::isEncrypted()
+				  ? QStringLiteral("As chaves ficam criptografadas (DPAPI do Windows), fora do perfil e dos logs.")
+				  : QStringLiteral("As chaves ficam em arquivo acessível só ao usuário, fora do perfil e dos logs."))));
+	dh->addWidget(m_destEditor, 1);
+	outer->addWidget(destBox);
+
+	connect(m_destList, &QListWidget::currentRowChanged, this, [this](int row) {
+		storeDestination();
+		loadDestination(row);
+	});
+	connect(m_destList, &QListWidget::itemChanged, this, [this](QListWidgetItem *it) {
+		const int row = m_destList->row(it);
+		if (row >= 0 && row < m_dests.size() && !m_loadingDest) {
+			m_dests[row].enabled = it->checkState() == Qt::Checked;
+			validateStream();
+		}
+	});
+	connect(add, &QPushButton::clicked, this, [this] {
+		if (m_dests.size() >= StreamSettings::kMaxDestinations) {
+			QMessageBox::information(this, windowTitle(),
+						 QStringLiteral("Até %1 destinos.").arg(StreamSettings::kMaxDestinations));
+			return;
+		}
+		storeDestination();
+		StreamDestination d;
+		d.uid = newUid("dst");
+		d.keyRef = QStringLiteral("stream-key-") + d.uid;
+		d.platform = "youtube";
+		d.name = QStringLiteral("Destino %1").arg(m_dests.size() + 1);
+		d.server = findPlatform(d.platform)->servers.value(0);
+		m_dests.append(d);
+		m_destRow = -1;
+		rebuildDestinationList();
+		m_destList->setCurrentRow(int(m_dests.size()) - 1);
+		m_destName->setFocus();
+		m_destName->selectAll();
+	});
+	connect(remove, &QPushButton::clicked, this, [this] {
+		const int row = m_destList->currentRow();
+		if (row < 0 || row >= m_dests.size())
+			return;
+		if (m_studio->isDestinationRunning(m_dests[row].uid)) {
+			QMessageBox::information(this, windowTitle(), QStringLiteral("Encerre a transmissão desse destino antes de removê-lo."));
+			return;
+		}
+		m_destKeys.remove(m_dests[row].uid);
+		m_dests.removeAt(row);
+		m_destRow = -1;
+		rebuildDestinationList();
+		m_destList->setCurrentRow(std::min(row, int(m_dests.size()) - 1));
+		validateStream();
+	});
+	connect(m_platform, &QComboBox::activated, this, [this] {
+		const PlatformPreset *p = findPlatform(m_platform->currentData().toString());
+		m_server->clear();
+		if (p)
+			m_server->addItems(p->servers);
+		if (p && !p->servers.isEmpty())
+			m_server->setCurrentText(p->servers.first());
+		if (m_destName->text().startsWith(QStringLiteral("Destino ")) && p && p->id != QLatin1String("custom"))
+			m_destName->setText(p->label);
+		storeDestination();
+		validateStream();
+	});
+	connect(m_destName, &QLineEdit::textEdited, this, [this] {
+		storeDestination();
+		if (m_destRow >= 0 && m_destRow < m_destList->count()) {
+			m_loadingDest = true;
+			m_destList->item(m_destRow)->setText(m_dests[m_destRow].name);
+			m_loadingDest = false;
+		}
+	});
+	connect(m_server, &QComboBox::currentTextChanged, this, [this] {
+		storeDestination();
+		validateStream();
+	});
+	connect(m_key, &QLineEdit::textEdited, this, [this] {
+		storeDestination();
+		validateStream();
+	});
+
+	// ---- shared encoding and network settings --------------------------------
+	auto *encBox = new QGroupBox(QStringLiteral("Codificação e rede (iguais para todos os destinos)"));
+	auto *ef = new QFormLayout(encBox);
 	m_streamEncoder = encoderCombo(s.encoder.encoderId);
-	f->addRow(QStringLiteral("Codificador"), m_streamEncoder);
+	ef->addRow(QStringLiteral("Codificador"), m_streamEncoder);
 	m_streamBitrate = spin(300, 51000, s.encoder.videoBitrateKbps, QStringLiteral(" kbps"), 250);
-	f->addRow(QStringLiteral("Bitrate de vídeo (CBR)"), m_streamBitrate);
+	ef->addRow(QStringLiteral("Bitrate de vídeo (CBR)"), m_streamBitrate);
 	m_streamAudio = spin(64, 320, s.encoder.audioBitrateKbps, QStringLiteral(" kbps"), 32);
-	f->addRow(QStringLiteral("Bitrate de áudio"), m_streamAudio);
+	ef->addRow(QStringLiteral("Bitrate de áudio"), m_streamAudio);
 	m_keyint = spin(1, 10, std::max(1, s.encoder.keyframeSec), QStringLiteral(" s"));
-	f->addRow(QStringLiteral("Intervalo de keyframe"), m_keyint);
+	ef->addRow(QStringLiteral("Intervalo de keyframe"), m_keyint);
 	m_delay = spin(0, 120, s.delaySec, QStringLiteral(" s"));
 	m_delay->setSpecialValueText(QStringLiteral("Sem atraso"));
-	f->addRow(QStringLiteral("Atraso intencional da transmissão"), m_delay);
+	ef->addRow(QStringLiteral("Atraso intencional"), m_delay);
 	m_delayPreserve = new QCheckBox(QStringLiteral("Manter o ponto de atraso ao reconectar"));
 	m_delayPreserve->setChecked(s.delayPreserve);
-	f->addRow(QString(), m_delayPreserve);
-	f->addRow(hint(QStringLiteral(
-		"Tipos de atraso: (1) sincronização áudio/vídeo — por fonte, na mesa de áudio e nas propriedades da câmera; "
-		"(2) atraso intencional — somente a transmissão, aplicado aos dados já codificados (memória ≈ bitrate × "
-		"atraso; a gravação local não é atrasada); (3) buffer do codificador e (4) latência da rede/plataforma — "
-		"não controláveis aqui; a plataforma ainda adiciona sua própria latência.")));
+	ef->addRow(QString(), m_delayPreserve);
 	m_retries = spin(0, 1000, s.reconnectRetries);
 	m_retryDelay = spin(1, 60, s.reconnectDelaySec, QStringLiteral(" s"));
 	auto *rec = new QHBoxLayout;
 	rec->addWidget(m_retries);
 	rec->addWidget(new QLabel(QStringLiteral("tentativas, intervalo")));
 	rec->addWidget(m_retryDelay);
-	f->addRow(QStringLiteral("Reconexão automática"), rec);
+	ef->addRow(QStringLiteral("Reconexão automática"), rec);
+	outer->addWidget(encBox);
 	m_streamIssues = new QLabel;
 	m_streamIssues->setWordWrap(true);
-	f->addRow(m_streamIssues);
-	connect(m_server, &QComboBox::currentTextChanged, this, &SettingsDialog::validateStream);
-	connect(m_key, &QLineEdit::textChanged, this, &SettingsDialog::validateStream);
+	outer->addWidget(m_streamIssues);
+	outer->addStretch(1);
 	connect(m_streamBitrate, &QSpinBox::valueChanged, this, &SettingsDialog::validateStream);
+	connect(m_streamAudio, &QSpinBox::valueChanged, this, &SettingsDialog::validateStream);
 	connect(m_keyint, &QSpinBox::valueChanged, this, &SettingsDialog::validateStream);
 	connect(m_delay, &QSpinBox::valueChanged, this, &SettingsDialog::validateStream);
+
+	rebuildDestinationList();
+	m_destList->setCurrentRow(m_dests.isEmpty() ? -1 : 0);
+	loadDestination(m_destList->currentRow());
 	validateStream();
 	return w;
+}
+
+void SettingsDialog::rebuildDestinationList()
+{
+	m_loadingDest = true;
+	m_destList->clear();
+	for (const auto &d : m_dests) {
+		auto *it = new QListWidgetItem(d.name.isEmpty() ? d.platform : d.name);
+		it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+		it->setCheckState(d.enabled ? Qt::Checked : Qt::Unchecked);
+		if (m_studio->isDestinationRunning(d.uid))
+			it->setText(it->text() + QStringLiteral("  (no ar)"));
+		m_destList->addItem(it);
+	}
+	m_loadingDest = false;
+}
+
+void SettingsDialog::loadDestination(int row)
+{
+	m_destRow = row;
+	const bool valid = row >= 0 && row < m_dests.size();
+	m_destEditor->setEnabled(valid);
+	m_loadingDest = true;
+	if (!valid) {
+		m_destName->clear();
+		m_server->clear();
+		m_key->clear();
+		m_loadingDest = false;
+		return;
+	}
+	const StreamDestination &d = m_dests[row];
+	m_destName->setText(d.name);
+	m_platform->setCurrentIndex(std::max(0, m_platform->findData(d.platform)));
+	m_server->clear();
+	if (const PlatformPreset *p = findPlatform(d.platform))
+		m_server->addItems(p->servers);
+	m_server->setCurrentText(d.server);
+	m_key->setText(m_destKeys.value(d.uid));
+	// A running destination keeps its connection settings until it stops.
+	const bool running = m_studio->isDestinationRunning(d.uid);
+	m_platform->setEnabled(!running);
+	m_server->setEnabled(!running);
+	m_key->setEnabled(!running);
+	m_loadingDest = false;
+}
+
+void SettingsDialog::storeDestination()
+{
+	if (m_loadingDest || m_destRow < 0 || m_destRow >= m_dests.size())
+		return;
+	StreamDestination &d = m_dests[m_destRow];
+	d.name = m_destName->text().trimmed();
+	d.platform = m_platform->currentData().toString();
+	d.server = m_server->currentText().trimmed();
+	m_destKeys.insert(d.uid, m_key->text().trimmed());
 }
 
 StreamSettings SettingsDialog::streamFromUi() const
 {
 	StreamSettings s = m_studio->profile().stream;
-	s.platform = m_platform->currentData().toString();
-	s.server = m_server->currentText().trimmed();
+	s.destinations = m_dests;
 	s.encoder.encoderId = m_streamEncoder->currentData().toString();
 	s.encoder.rateControl = RateControl::CBR;
 	s.encoder.videoBitrateKbps = m_streamBitrate->value();
@@ -353,7 +503,7 @@ StreamSettings SettingsDialog::streamFromUi() const
 void SettingsDialog::validateStream()
 {
 	QStringList lines;
-	for (const auto &i : ms::validateStream(streamFromUi(), m_key->text(), m_studio->profile().video))
+	for (const auto &i : ms::validateStream(streamFromUi(), m_destKeys, m_studio->profile().video))
 		lines << QStringLiteral("<span style='color:%1'>%2 %3</span>")
 				 .arg(theme::hex(i.severity == ValidationIssue::Severity::Error ? theme::failure : theme::warning),
 				      i.severity == ValidationIssue::Severity::Error ? QStringLiteral("Erro:") : QStringLiteral("Aviso:"),
@@ -569,9 +719,11 @@ void SettingsDialog::accept()
 		return;
 	}
 	m_studio->setRecordingSettings(recordingFromUi());
+	storeDestination();
 	m_studio->setStreamSettings(streamFromUi());
-	if (m_key->text().trimmed() != m_studio->streamKey())
-		m_studio->setStreamKey(m_key->text());
+	for (const auto &d : m_dests)
+		if (m_destKeys.value(d.uid) != m_studio->streamKey(d.uid))
+			m_studio->setStreamKey(d.uid, m_destKeys.value(d.uid));
 
 	const QStringList md = m_monitorDevice->currentData().toStringList();
 	if (md.size() == 2 && md[0] != m_studio->profile().ui.monitoringDeviceId)

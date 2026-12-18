@@ -49,6 +49,8 @@ private slots:
 
 	void diskEstimate();
 	void streamValidation();
+	void multipleDestinations();
+	void storeMigratesSingleStreamToDestinations();
 	void layoutPresetsInsideCanvas();
 	void audioSafety();
 	void faderTaperMonotonic();
@@ -478,31 +480,107 @@ void TstCore::diskEstimate()
 	QVERIFY(estimateVideoKbps(r.encoder, 1920, 1080, 30) < 4000);
 }
 
+static bool hasError(const QVector<ValidationIssue> &l)
+{
+	for (const auto &i : l)
+		if (i.severity == ValidationIssue::Severity::Error)
+			return true;
+	return false;
+}
+
 void TstCore::streamValidation()
 {
 	StreamSettings s;
 	VideoSettings v;
-	auto hasError = [](const QVector<ValidationIssue> &l) {
-		for (const auto &i : l)
-			if (i.severity == ValidationIssue::Severity::Error)
-				return true;
-		return false;
-	};
-	QVERIFY(hasError(validateStream(s, "", v)));
-	s.server = "http://example.com/live";
-	QVERIFY(hasError(validateStream(s, "k123", v)));
-	s.server = "rtmp://127.0.0.1/live";
-	QVERIFY(!hasError(validateStream(s, "k123", v)));
-	s.platform = "facebook";
-	QVERIFY(hasError(validateStream(s, "k123", v)));
-	s.server = "rtmps://live-api-s.facebook.com:443/rtmp/";
-	QVERIFY(!hasError(validateStream(s, "k123", v)));
-	s.platform = "twitch";
-	s.server = "rtmp://live.twitch.tv/app";
+	QVERIFY(hasError(validateStream(s, {}, v))); // no destination
+	StreamDestination d;
+	d.uid = "dst-a";
+	s.destinations = {d};
+	auto one = [&](const QString &key) { return validateDestination(s, s.destinations[0], key, v); };
+	QVERIFY(hasError(one("")));
+	s.destinations[0].server = "http://example.com/live";
+	QVERIFY(hasError(one("k123")));
+	s.destinations[0].server = "rtmp://127.0.0.1/live";
+	QVERIFY(!hasError(one("k123")));
+	s.destinations[0].platform = "facebook";
+	QVERIFY(hasError(one("k123")));
+	s.destinations[0].server = "rtmps://live-api-s.facebook.com:443/rtmp/";
+	QVERIFY(!hasError(one("k123")));
+	s.destinations[0].platform = "twitch";
+	s.destinations[0].server = "rtmp://live.twitch.tv/app";
 	s.encoder.videoBitrateKbps = 9000;
-	const auto issues = validateStream(s, "k123", v);
+	const auto issues = one("k123");
 	QVERIFY(!hasError(issues));
 	QVERIFY(!issues.isEmpty());
+	s.destinations[0].enabled = false;
+	QVERIFY(hasError(validateStream(s, {{"dst-a", "k123"}}, v))); // nothing enabled
+}
+
+void TstCore::multipleDestinations()
+{
+	VideoSettings v;
+	StreamSettings s;
+	s.encoder.videoBitrateKbps = 4500;
+	s.encoder.audioBitrateKbps = 160;
+	StreamDestination yt{"dst-yt", "YouTube", "youtube", "rtmps://a.rtmps.youtube.com:443/live2", "k-yt", true};
+	StreamDestination fb{"dst-fb", "Facebook", "facebook", "rtmps://live-api-s.facebook.com:443/rtmp/", "k-fb", true};
+	StreamDestination ig{"dst-ig", "Instagram", "instagram", "rtmps://live-upload.instagram.com:443/rtmp/", "k-ig", true};
+	s.destinations = {yt, fb, ig};
+	QMap<QString, QString> keys{{"dst-yt", "aaaa-1111"}, {"dst-fb", "FB-2222"}, {"dst-ig", "IG-3333"}};
+	auto issues = validateStream(s, keys, v);
+	QVERIFY(!hasError(issues));
+	QCOMPARE(requiredUploadKbps(s), 3 * 4660);
+	bool bandwidth = false, vertical = false;
+	for (const auto &i : issues) {
+		bandwidth |= i.message.contains("upload");
+		vertical |= i.message.contains("vertical");
+	}
+	QVERIFY(bandwidth);
+	QVERIFY(vertical); // Instagram with a 16:9 output
+	// Same server + key twice is refused.
+	s.destinations[1].server = s.destinations[0].server;
+	keys["dst-fb"] = keys["dst-yt"];
+	s.destinations[1].platform = "custom";
+	QVERIFY(hasError(validateStream(s, keys, v)));
+	// Disabled destinations do not count.
+	s.destinations[1].enabled = false;
+	QVERIFY(!hasError(validateStream(s, keys, v)));
+	QCOMPARE(requiredUploadKbps(s), 2 * 4660);
+	// Round trip and limit of 4 destinations.
+	for (int i = 0; i < 4; ++i)
+		s.destinations.append(StreamDestination{});
+	const StreamSettings back = StreamSettings::fromJson(s.toJson());
+	QCOMPARE(back.destinations.size(), StreamSettings::kMaxDestinations);
+	QCOMPARE(back.destinations[0].uid, QString("dst-yt"));
+	QVERIFY(!back.destinations[1].enabled);
+	QVERIFY(!back.destinations[3].keyRef.isEmpty()); // generated for new destinations
+}
+
+void TstCore::storeMigratesSingleStreamToDestinations()
+{
+	QTemporaryDir dir;
+	ConfigStore store(dir.path());
+	QJsonObject v2 = sampleProfile().toJson();
+	v2["schema_version"] = 2;
+	v2["name"] = "Live";
+	v2["stream"] = QJsonObject{{"platform", "youtube"},
+				   {"server", "rtmp://a.rtmp.youtube.com/live2"},
+				   {"key_ref", "stream-key"},
+				   {"delay_s", 5}};
+	QFile f(store.profilePath("Live"));
+	QVERIFY(f.open(QIODevice::WriteOnly));
+	f.write(QJsonDocument(v2).toJson());
+	f.close();
+	const auto r = store.load("Live");
+	QVERIFY(r.migrated);
+	QCOMPARE(r.profile.stream.destinations.size(), 1);
+	const StreamDestination &d = r.profile.stream.destinations[0];
+	QCOMPARE(d.platform, QString("youtube"));
+	QCOMPARE(d.server, QString("rtmp://a.rtmp.youtube.com/live2"));
+	QCOMPARE(d.keyRef, QString("stream-key")); // the saved key is still found
+	QVERIFY(d.enabled);
+	QCOMPARE(r.profile.stream.delaySec, 5);
+	QVERIFY(QFile::exists(store.profilePath("Live") + ".v2.bak"));
 }
 
 void TstCore::layoutPresetsInsideCanvas()

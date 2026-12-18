@@ -4,6 +4,10 @@
 #include "StudioConfig.h"
 
 #include <QElapsedTimer>
+#include <QMap>
+
+#include <memory>
+#include <vector>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -30,6 +34,20 @@ struct EncoderInfo {
 	bool hardware = false;
 };
 
+struct DestinationStats {
+	QString uid;
+	QString name;
+	bool connecting = false;   // started, not yet connected
+	bool active = false;       // connected and sending
+	bool reconnecting = false;
+	qint64 ms = 0;
+	double kbps = 0.0;
+	int dropped = 0;
+	int totalFrames = 0;
+	double dropPercent = 0.0;
+	double congestion = 0.0;
+};
+
 struct OutputStats {
 	// global
 	double cpuPercent = 0.0;
@@ -53,8 +71,10 @@ struct OutputStats {
 	int streamDropped = 0;
 	int streamTotalFrames = 0;
 	double streamDropPercent = 0.0;
-	double congestion = 0.0;
+	double congestion = 0.0;   // worst destination
 	int delaySec = 0;
+	int destinationsLive = 0;  // connected destinations
+	QVector<DestinationStats> destinations;
 };
 
 class OutputManager : public QObject {
@@ -75,10 +95,17 @@ public:
 	static QString defaultRecordingFolder();
 	static QString recordingFilePath(const RecordingSettings &rec);
 
-	// ---- streaming ----
-	bool startStreaming(const StreamSettings &s, const QString &key, QString *error);
-	void stopStreaming(bool force = false);
-	bool isStreaming() const;
+	// ---- streaming (one or more destinations, one shared encoder) ----
+	// Starts every enabled destination that is not running yet (also adds a
+	// destination while others are live). Keys by destination uid. Returns true
+	// when at least one destination is running; failures are listed in *error.
+	bool startStreaming(const StreamSettings &s, const QMap<QString, QString> &keys, QString *error);
+	bool startDestination(const StreamSettings &s, const QString &uid, const QString &key, QString *error);
+	void stopStreaming(bool force = false); // all destinations
+	void stopDestination(const QString &uid);
+	bool isStreaming() const;               // any destination running
+	bool isDestinationRunning(const QString &uid) const;
+	QStringList runningDestinations() const;
 
 	OutputStats stats() const { return m_stats; }
 	bool anyActive() const { return isRecording() || isStreaming(); }
@@ -89,10 +116,12 @@ public:
 signals:
 	void recordingStarted(const QString &path);
 	void recordingStopped(const QString &path, bool ok, const QString &error);
-	void streamingStarted();
-	void streamingStopped(bool ok, const QString &error);
-	void streamReconnecting();
-	void streamReconnected();
+	void streamingStarted();                                  // first destination connected
+	void streamingStopped(bool ok, const QString &error);     // last destination stopped
+	void destinationStarted(const QString &uid, const QString &name);
+	void destinationStopped(const QString &uid, const QString &name, bool ok, const QString &error);
+	void streamReconnecting(const QString &name);
+	void streamReconnected(const QString &name);
 	void remuxFinished(const QString &output, bool ok, const QString &error);
 	void statsUpdated(const OutputStats &stats);
 	void warning(const QString &message);
@@ -101,7 +130,12 @@ private:
 	obs_encoder_t *createVideoEncoder(const EncoderSettings &e, bool forStream, const QString &name,
 					  QString *error);
 	void releaseRecording();
-	void releaseStreaming();
+	struct StreamTarget;
+	bool startTarget(const StreamSettings &s, const StreamDestination &d, const QString &key, QString *error);
+	void releaseTarget(StreamTarget *t);
+	void releaseStreamEncoders();
+	StreamTarget *targetForOutput(quintptr output) const;
+	StreamTarget *targetForUid(const QString &uid) const;
 	void updateStats();
 	static QString stopMessage(int code, const QString &lastError);
 
@@ -122,20 +156,16 @@ private:
 	bool m_recStopRequested = false;
 	QString m_recStopReason;
 
-	obs_output_t *m_stream = nullptr;
+	std::vector<std::unique_ptr<StreamTarget>> m_targets;
 	obs_encoder_t *m_streamVideo = nullptr;
 	obs_encoder_t *m_streamAudio = nullptr;
-	obs_service_t *m_service = nullptr;
-	QElapsedTimer m_streamClock;
-	bool m_reconnecting = false;
-	quint64 m_lastBytes = 0;
-	qint64 m_lastBytesMs = 0;
+	bool m_anyStreamFailed = false;
+	QString m_lastStreamError;
 
 	QTimer *m_timer = nullptr;
 	void *m_cpuInfo = nullptr;
 	OutputStats m_stats;
 	quint64 m_lastLagged = 0, m_lastTotal = 0, m_lastSkipped = 0, m_lastVideoTotal = 0;
-	QString m_secret;
 };
 
 } // namespace ms

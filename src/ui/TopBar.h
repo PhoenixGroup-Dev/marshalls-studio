@@ -23,6 +23,7 @@ public:
 signals:
 	void recordToggleRequested();
 	void streamToggleRequested();
+	void destinationsMenuRequested(const QPoint &globalPos);
 	void settingsRequested(int tab);
 	void profileSwitchRequested(const QString &name);
 	void newProfileRequested();
@@ -41,6 +42,7 @@ private:
 	QLabel *m_liveTime, *m_liveInfo;
 	QPushButton *m_rec, *m_live;
 	QToolButton *m_settings;
+	QToolButton *m_destinations;
 	OutputStats m_last;
 	bool m_updatingProfiles = false;
 };

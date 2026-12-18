@@ -284,6 +284,7 @@ private slots:
 	void t12_avSyncAndOffset();
 	void t13_streamingToRtmpServer();
 	void t14_streamDelay();
+	void t14b_multipleDestinations();
 	void t15_missingCameraDoesNotFreeze();
 	void t16_microphoneDisconnectAndRecovery();
 	void t17_invalidMediaReported();
@@ -800,14 +801,19 @@ void TstEngine::t13_streamingToRtmpServer()
 	for (const auto &f : QDir(rtmpDir).entryInfoList({"*.flv"}, QDir::Files))
 		QFile::remove(f.absoluteFilePath());
 	StreamSettings s = studio->profile().stream;
-	s.platform = "custom";
-	s.server = "rtmp://127.0.0.1:1935/live";
+	StreamDestination d;
+	d.uid = "dst-local";
+	d.name = "Servidor local";
+	d.platform = "custom";
+	d.server = "rtmp://127.0.0.1:1935/live";
+	d.keyRef = "stream-key-dst-local";
+	s.destinations = {d};
 	s.encoder.encoderId = "obs_x264";
 	s.encoder.videoBitrateKbps = 1200;
 	s.delaySec = 0;
 	studio->setStreamSettings(s);
 	const QString key = "ms-test-KEY-7f3a91c2";
-	studio->setStreamKey(key);
+	studio->setStreamKey("dst-local", key);
 
 	QSignalSpy changed(studio.get(), &Studio::streamingChanged);
 	QString err;
@@ -869,6 +875,84 @@ void TstEngine::t14_streamDelay()
 	QVERIFY(QTest::qWaitFor([&] { return !engine().outputs().isStreaming(); }, 15000));
 	s.delaySec = 0;
 	studio->setStreamSettings(s);
+}
+
+// Three simultaneous destinations (as YouTube + Facebook + Instagram would be),
+// all received by the local RTMP server, with ONE video encoder; stopping one
+// destination keeps the others live.
+void TstEngine::t14b_multipleDestinations()
+{
+	const QString rtmpDir = qEnvironmentVariable("MS_TEST_ENV", "/tmp/ms-test-env") + "/rtmp";
+	for (const auto &f : QDir(rtmpDir).entryInfoList({"*.flv"}, QDir::Files))
+		QFile::remove(f.absoluteFilePath());
+	const StreamSettings saved = studio->profile().stream;
+	StreamSettings s = saved;
+	s.destinations.clear();
+	const QStringList names = {"YouTube", "Facebook", "Instagram"};
+	for (int i = 0; i < names.size(); ++i) {
+		StreamDestination d;
+		d.uid = QString("dst-%1").arg(i);
+		d.name = names[i];
+		d.platform = "custom";
+		d.server = "rtmp://127.0.0.1:1935/live";
+		d.keyRef = "stream-key-" + d.uid;
+		s.destinations.append(d);
+	}
+	studio->setStreamSettings(s);
+	for (int i = 0; i < names.size(); ++i)
+		studio->setStreamKey(QString("dst-%1").arg(i), QString("ms-multi-%1-KEY").arg(names[i].toLower()));
+
+	QString err;
+	QVERIFY2(studio->startStreaming(&err), qPrintable(err));
+	QVERIFY(err.isEmpty());
+	QVERIFY(QTest::qWaitFor([&] { return engine().outputs().stats().destinationsLive == 3; }, 15000));
+	QTest::qWait(3000);
+	OutputStats st = engine().outputs().stats();
+	int videoEncoders = 0;
+	obs_enum_encoders(
+		[](void *p, obs_encoder_t *e) {
+			if (obs_encoder_get_type(e) == OBS_ENCODER_VIDEO && obs_encoder_active(e))
+				++*static_cast<int *>(p);
+			return true;
+		},
+		&videoEncoders);
+	qInfo() << "3 destinations live:" << st.destinationsLive << "total kbps" << st.streamKbps << "active video encoders"
+		<< videoEncoders;
+	for (const auto &d : st.destinations)
+		qInfo() << "  " << d.name << d.kbps << "kb/s dropped" << d.dropPercent << "%";
+	QCOMPARE(videoEncoders, 1); // encoded once, sent three times
+	for (const auto &d : st.destinations)
+		QVERIFY2(d.active && d.kbps > 300, qPrintable(d.name));
+
+	// Stop only Facebook: the others stay live.
+	studio->stopDestination("dst-1");
+	QVERIFY(QTest::qWaitFor([&] { return !studio->isDestinationRunning("dst-1"); }, 10000));
+	QVERIFY(studio->isStreaming());
+	QTest::qWait(3000);
+	st = engine().outputs().stats();
+	QCOMPARE(st.destinationsLive, 2);
+	// Bring Facebook back while the others are live.
+	QVERIFY2(studio->startDestination("dst-1", &err), qPrintable(err));
+	QVERIFY(QTest::qWaitFor([&] { return engine().outputs().stats().destinationsLive == 3; }, 10000));
+	QTest::qWait(2000);
+	studio->stopStreaming();
+	QVERIFY(QTest::qWaitFor([&] { return !engine().outputs().isStreaming(); }, 15000));
+	QTest::qWait(1000);
+
+	const auto files = QDir(rtmpDir).entryInfoList({"*.flv"}, QDir::Files, QDir::Name);
+	QStringList received;
+	for (const auto &fi : files) {
+		const QJsonObject probe = ffprobe(fi.absoluteFilePath());
+		const double duration = probe.value("format").toObject().value("duration").toString().toDouble();
+		qInfo() << "received" << fi.fileName() << duration << "s";
+		QCOMPARE(countStreams(probe, "video"), 1);
+		QCOMPARE(countStreams(probe, "audio"), 1);
+		received << fi.fileName();
+	}
+	for (const QString &n : names)
+		QVERIFY2(received.filter("ms-multi-" + n.toLower()).size() >= 1, qPrintable(n));
+	QCOMPARE(received.filter("ms-multi-facebook").size(), 2); // stopped and restarted
+	studio->setStreamSettings(saved);
 }
 
 void TstEngine::t15_missingCameraDoesNotFreeze()
@@ -1083,7 +1167,8 @@ void TstEngine::t21_restartRestoresConfiguration()
 	QCOMPARE(studio->profile().lowerThirds.size(), 1);
 	QCOMPARE(studio->profile().overlays.size(), 1);
 	QCOMPARE(studio->profile().transition.durationMs, 300);
-	QCOMPARE(studio->streamKey(), QString("ms-test-KEY-7f3a91c2"));
+	QCOMPARE(studio->streamKey("dst-local"), QString("ms-test-KEY-7f3a91c2"));
+	QCOMPARE(studio->profile().stream.destinations.size(), 1);
 	QVERIFY(std::abs(obs_source_get_volume(engine().obsSource(micB)) - float(dbToMul(-12.0))) < 1e-3);
 	QVERIFY(obs_source_muted(engine().obsSource(micA)));
 	QVERIFY(QTest::qWaitFor([&] { return engine().runtime(red).health == SourceHealth::Ok; }, 5000));

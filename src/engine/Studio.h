@@ -100,11 +100,14 @@ public:
 	bool startRecording(QString *error);
 	void stopRecording();
 	bool isRecording() const;
-	bool startStreaming(QString *error);
-	void stopStreaming();
+	bool startStreaming(QString *error);                       // every enabled destination
+	bool startDestination(const QString &uid, QString *error); // one more, also while live
+	void stopStreaming();                                     // all destinations
+	void stopDestination(const QString &uid);
 	bool isStreaming() const;
-	void setStreamKey(const QString &key);
-	QString streamKey() const;
+	bool isDestinationRunning(const QString &uid) const;
+	void setStreamKey(const QString &destinationUid, const QString &key);
+	QString streamKey(const QString &destinationUid) const;
 
 	// ---- settings / persistence ----------------------------------------------
 	bool applyVideo(const VideoSettings &v, QString *error);
@@ -130,6 +133,7 @@ signals:
 	void recordingChanged(bool active);
 	void streamingChanged(bool active);
 	void streamReconnecting(bool reconnecting);
+	void destinationsChanged();
 	void alert(int level, const QString &message);
 	void statsUpdated(const ms::OutputStats &stats);
 	void profileLoaded();
@@ -140,6 +144,7 @@ private:
 	void clearEngineContent();
 	void onMediaEnded(const QString &uid);
 	void rebindDevices();
+	void loadStreamKeys();
 	void emitAlert(AlertLevel l, const QString &m);
 	TakeDecision executeTake(const TakeDecision &d);
 	int nextOrder() const;
@@ -155,7 +160,7 @@ private:
 	QTimer m_rebindTimer;
 	bool m_started = false;
 	QString m_startupNotes;
-	QString m_streamKeyCache;
+	QMap<QString, QString> m_streamKeys; // destination uid -> key (never persisted in the profile)
 };
 
 } // namespace ms

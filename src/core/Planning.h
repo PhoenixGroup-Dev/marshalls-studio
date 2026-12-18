@@ -4,6 +4,7 @@
 
 #include "StudioConfig.h"
 
+#include <QMap>
 #include <QRectF>
 #include <QString>
 #include <QStringList>
@@ -41,7 +42,15 @@ struct ValidationIssue {
 	enum class Severity { Warning, Error } severity;
 	QString message;
 };
-QVector<ValidationIssue> validateStream(const StreamSettings &s, const QString &key, const VideoSettings &video);
+// One destination (server, key, platform rules) with the shared encoder settings.
+QVector<ValidationIssue> validateDestination(const StreamSettings &s, const StreamDestination &d, const QString &key,
+					     const VideoSettings &video);
+// Every enabled destination (keys by destination uid) plus checks across them
+// (none enabled, duplicates, total upload bandwidth).
+QVector<ValidationIssue> validateStream(const StreamSettings &s, const QMap<QString, QString> &keys,
+					const VideoSettings &video);
+// Upload bandwidth needed for all enabled destinations, in kbit/s.
+int requiredUploadKbps(const StreamSettings &s);
 
 // ---- Layout presets for compositions ----------------------------------------
 struct LayoutPreset {
