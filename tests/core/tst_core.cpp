@@ -596,6 +596,15 @@ void TstCore::layoutPresetsInsideCanvas()
 			}
 		}
 	}
+	// Background layouts: layer 1 covers the canvas, cameras sit inside with margins.
+	const auto bg = layoutRects("bg_two", 3);
+	QCOMPARE(bg[0], QRectF(0, 0, 1, 1));
+	QVERIFY(!bg[1].intersects(bg[2]));
+	QVERIFY(bg[1].left() > 0.0 && bg[2].right() < 1.0);
+	QVERIFY(layoutUsesFill("bg_two"));
+	const auto stack = layoutRects("stack_two", 2);
+	QCOMPARE(stack[0], QRectF(0, 0, 1, 0.5));
+	QCOMPARE(stack[1], QRectF(0, 0.5, 1, 0.5));
 	const auto sbs = layoutRects("side_by_side", 2);
 	QVERIFY(!sbs[0].intersects(sbs[1].adjusted(1e-6, 0, 0, 0)));
 }

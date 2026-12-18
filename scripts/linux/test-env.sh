@@ -48,6 +48,21 @@ start() {
 			-map "[c]" -f pulse -device ms_play_c "ms-beeps-c" -map "[d]" -f pulse -device ms_play_d "ms-beeps-d" \
 			>"$MS_TEST_ENV/beeps.log" 2>&1 </dev/null &
 	fi
+	# PulseAudio's stream-restore may route a player to a remembered sink:
+	# pin every test player to its own sink.
+	pin_players() {
+		pactl list sink-inputs | awk '/^Sink Input #/{id=substr($3,2)} /media.name = /{gsub(/"/,"",$3); print id, $3}' |
+		while read -r id name; do
+			case "$name" in
+				ms-tone-a) pactl move-sink-input "$id" ms_play_a ;;
+				ms-tone-b) pactl move-sink-input "$id" ms_play_b ;;
+				ms-beeps-c) pactl move-sink-input "$id" ms_play_c ;;
+				ms-beeps-d) pactl move-sink-input "$id" ms_play_d ;;
+			esac
+		done
+	}
+	sleep 1
+	pin_players
 	# Verify each virtual microphone really carries audio; restart its player if
 	# not (CI audio servers can be slow to accept the first stream).
 	has_signal() {
@@ -63,6 +78,7 @@ start() {
 			setsid nohup ffmpeg -nostdin -loglevel error -re -f lavfi -i "sine=f=$f:sample_rate=48000" -af volume=0.5 \
 				-f pulse -device "ms_play_$n" "ms-tone-$n" >>"$MS_TEST_ENV/tone-$n.log" 2>&1 </dev/null &
 			sleep 1.5
+			pin_players
 		done
 		has_signal "$n" && echo "virtual mic $n: signal OK" || echo "WARNING: virtual mic $n still silent"
 	done

@@ -14,7 +14,7 @@ Tudo o que não pôde ser exercitado aqui está listado em `HARDWARE_TEST_PLAN.m
 **30 aprovados, 0 reprovados.** Cobrem: ida e volta do modelo JSON; saneamento de valores inválidos; remoção de itens de cena órfãos; persistência que não regrava arquivo idêntico; recuperação de perfil corrompido pelo `.bak` com quarentena; migração v1→v2 com cópia do original; preservação de perfil de versão mais nova; renomear/remover perfil; detecção de dispositivo duplicado; nomes únicos; máquina de estados do programa (corte, transição, rejeição durante transição/FTB, "já está no ar", ciclo do FTB, remoção do que está no ar, voltar ao anterior); atalhos (padrões sem conflito, conflito desativa ambos, combinações proibidas, ida e volta); redação de segredos; rotação de logs e chave ausente do log; armazenamento de segredo; estimativa de disco; validação de transmissão; layouts dentro do canvas; avisos de eco/duplicação; curva do fader monotônica e inversível.
 
 ## 2. Integração com o motor real — `tests/engine/tst_engine.cpp`
-**23 aprovados, 0 reprovados** (execução completa em 99 s). Cada asserção inspeciona a saída real.
+**25 aprovados, 0 reprovados** (execução completa local, incluindo multistream e formato vertical). Cada asserção inspeciona a saída real.
 
 | Teste | Requisito | Verificação e resultado medido |
 |---|---|---|
@@ -25,13 +25,15 @@ Tudo o que não pôde ser exercitado aqui está listado em `HARDWARE_TEST_PLAN.m
 | t05 | Transição real | Fade de 1,5 s: pixel no meio = **rgb(98,137,32)** (mistura vermelho/verde, progresso 0,39); comando concorrente recusado; fonte final correta |
 | t06 | Fade para preto | Saída preta (≤12) e retorno à fonte |
 | t07 | Composição não destrói fontes | Lado a lado: metade esquerda vermelha, direita verde; miniatura da fonte individual intacta; edição no ar aplicada atomicamente |
+| t07b | Formato vertical 9:16 com fundo | Canvas 720×1280, layout "fundo + duas empilhadas": pixels do fundo, da câmera de cima e da de baixo corretos; lower third dentro do canvas; volta ao 16:9 |
 | t08 | Lower third na saída | Cor de destaque presente na região do gráfico; permanece após corte; sai ao remover; sai sozinho após a duração |
 | t09 | Logotipo | Aparece e é removido por "Limpar tudo" |
 | t10 | Dois microfones independentes | Mix do programa (Goertzel): 440 Hz = 0,0312 e 880 Hz = 0,0312; **mute A → 440 Hz = 1,9e-16**, 880 Hz intacto; **fader B −20 dB → razão 0,0999997**; cadeia de filtros na ordem ganho→supressão→gate→EQ→compressor→limitador |
 | t11 | Gravar trocando fontes | MKV de 9,3 s gravado com cortes, transição, composição e gráfico; **1 vídeo + 3 áudios** (programa + 2 isolados); decodifica sem erros; volumes −24,1/−27,1/−27,1 dB |
-| t12 | Sincronia | Cadeia A/V (clipe com flash+bipe): **−31,6 ms** (CI aceita ≤ 3 quadros sem GPU); atraso de vídeo 200 ms: deslocamento **142,7 ms** medido (CI: 100–300 ms); atraso de áudio por entrada +200 ms: deslocamento **178,7 ms** entre duas entradas com o mesmo sinal (tolerância ±25 ms) |
+| t12 | Sincronia | Cadeia A/V (clipe com flash+bipe): **−31,6 ms** (CI aceita ≤ 3 quadros sem GPU); atraso de vídeo 200 ms: deslocamento **142,7 ms** medido (CI: 100–300 ms); atraso de áudio por entrada +200 ms: deslocamento **178,7 ms** entre duas entradas com o mesmo sinal (tolerância ±50 ms: alterado ao vivo, o libobs aplica 159–200 ms) |
 | t13 | Transmissão real | 1365 kb/s, 0 de 153 quadros perdidos; servidor recebeu FLV de 5,8 s com H.264+AAC; **chave ausente de todos os logs e do perfil** |
 | t14 | Atraso da transmissão | Atraso ativo = 3 s; primeiros dados após 4,1 s |
+| t14b | Transmissão simultânea (3 destinos) | YouTube/Facebook/Instagram de teste no servidor local: 3 saídas ~1370 kb/s cada, **1 único codificador de vídeo ativo**; parar só o Facebook mantém os outros dois; reiniciar o Facebook volta a 3/3; servidor recebeu os 3 arquivos |
 | t15 | Câmera ausente | "Desconectado — Dispositivo 'Webcam USB' não encontrado"; UI nunca parou mais de **21 ms**; no ar mostra preto; remover a fonte no ar → programa vazio |
 | t16 | Microfone desconectado | Fonte removida do sistema → "Desconectado"; o outro microfone segue OK; ao voltar + Reconectar → sinal −24 dB; UI ≤ 25 ms |
 | t17 | Mídia inválida | Arquivo corrompido → "Não foi possível decodificar…"; inexistente → "Arquivo não encontrado" |

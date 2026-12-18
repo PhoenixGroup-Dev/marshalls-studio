@@ -125,7 +125,7 @@ TopBar::TopBar(Studio *studio, QWidget *parent) : QWidget(parent), m_studio(stud
 	connect(m_live, &QPushButton::clicked, this, &TopBar::streamToggleRequested);
 	// Per-destination control (start/stop one platform while the others stay live).
 	m_destinations = new QToolButton;
-	m_destinations->setArrowType(Qt::DownArrow);
+	m_destinations->setText(QStringLiteral("\u25BE"));
 	m_destinations->setFixedSize(22, 30);
 	m_destinations->setFocusPolicy(Qt::NoFocus);
 	m_destinations->setToolTip(QStringLiteral("Destinos da transmissão"));

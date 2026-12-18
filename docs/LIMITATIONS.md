@@ -19,7 +19,9 @@ Classificação honesta do estado atual. "Validado" significa executado e medido
 | Sincronia A/V da cadeia | Medida em −7 a −56 ms entre execuções na bancada (renderização por software) | Meta ≤ 1 quadro em hardware real (H-08) |
 | Apresentações | Sequência de imagens (slides exportados) com troca manual, ou captura da janela do software de slides (Windows) | Integração direta com PowerPoint/PDF |
 | Chave de transmissão no Linux | Arquivo 0600 fora do perfil | Sem criptografia (no Windows: DPAPI) |
-| Plataformas de transmissão | RTMP/RTMPS com presets YouTube/Twitch/Facebook/personalizado; RTMP validado contra servidor local | RTMPS e plataformas reais não testados; SRT/WHIP não expostos |
+| Plataformas de transmissão | Até 4 destinos simultâneos (codificador compartilhado), presets YouTube/Twitch/Facebook/Instagram/personalizado; RTMP validado contra servidor local (1 e 3 destinos) | RTMPS e plataformas reais não testados; SRT/WHIP não expostos; bitrate diferente por destino não suportado (um único encoder) |
+| Formatos | 16:9, 9:16, 1:1, 4:5 por perfil | Saída horizontal e vertical **ao mesmo tempo** não é possível com libobs 30.2 (canvas único); exigiria atualizar para libobs com múltiplos canvases |
+| Atraso de áudio por entrada alterado ao vivo | Aplicado; medido 159–200 ms para 200 ms | Ao mudar com o áudio correndo pode ficar até ~40 ms abaixo do alvo; reaplicar ou ajustar antes do programa |
 | Recuperação após falha | Sentinela + aviso; MKV interrompido reproduzível (validado) | Não há remux automático de MKV interrompido para MP4 |
 
 ## Não implementado

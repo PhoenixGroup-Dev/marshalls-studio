@@ -228,6 +228,13 @@ void ThumbnailService::processJob(Job &job, bool program)
 			return;
 		srcW = ovi.base_width;
 		srcH = ovi.base_height;
+		// The program capture keeps the canvas proportions (16:9, 9:16, 1:1…).
+		if (srcW >= srcH) {
+			h = std::max(2, int(double(w) * srcH / srcW)) & ~1;
+		} else {
+			h = w;
+			w = std::max(2, int(double(h) * srcW / srcH)) & ~1;
+		}
 	} else {
 		src = obs_weak_source_get_source(job.weak);
 		if (!src)

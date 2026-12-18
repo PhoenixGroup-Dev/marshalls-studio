@@ -79,7 +79,8 @@ RenderedGraphic LowerThirdRenderer::render(const LowerThirdConfig &c, QSize canv
 	RenderedGraphic out;
 	if (canvas.isEmpty())
 		return out;
-	const double H = canvas.height() * c.scale;
+	// Sized from the short side, so a 9:16 canvas gets the same type size as 16:9.
+	const double H = std::min(canvas.width(), canvas.height()) * c.scale;
 	const QString line2 = joinNonEmpty({c.role, c.company}, QStringLiteral("  ·  "));
 	QImage logo;
 	if (!c.logoPath.isEmpty())

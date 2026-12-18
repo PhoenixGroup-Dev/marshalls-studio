@@ -37,9 +37,8 @@ protected:
 	void mousePressEvent(QMouseEvent *e) override;
 	void mouseMoveEvent(QMouseEvent *e) override;
 	void mouseReleaseEvent(QMouseEvent *e) override;
-	QSize sizeHint() const override { return {640, 360}; }
-	bool hasHeightForWidth() const override { return true; }
-	int heightForWidth(int w) const override { return w * 9 / 16; }
+	QSize sizeHint() const override { return {640, 400}; }
+	bool hasHeightForWidth() const override { return false; }
 
 private:
 	QRectF canvasRect() const;

@@ -64,7 +64,8 @@ QComboBox *resolutionCombo(int w, int h)
 	auto *c = new QComboBox;
 	c->setEditable(true);
 	for (const QSize &s : {QSize(3840, 2160), QSize(2560, 1440), QSize(1920, 1080), QSize(1600, 900), QSize(1280, 720),
-			       QSize(1024, 576), QSize(854, 480), QSize(640, 360)})
+			       QSize(1024, 576), QSize(854, 480), QSize(640, 360), QSize(1080, 1920), QSize(720, 1280),
+			       QSize(1080, 1080), QSize(720, 720), QSize(1080, 1350), QSize(864, 1080)})
 		c->addItem(QStringLiteral("%1x%2").arg(s.width()).arg(s.height()));
 	c->setCurrentText(QStringLiteral("%1x%2").arg(w).arg(h));
 	return c;
@@ -121,6 +122,47 @@ QWidget *SettingsDialog::buildVideo()
 	auto *f = new QFormLayout(w);
 	m_base = resolutionCombo(vs.baseWidth, vs.baseHeight);
 	m_output = resolutionCombo(vs.outputWidth, vs.outputHeight);
+
+	// Production format: fills both resolutions with the right proportions.
+	struct Format {
+		const char *label;
+		QSize base, output;
+	};
+	static const Format formats[] = {
+		{"16:9 — horizontal (YouTube, Facebook, TV)", {1920, 1080}, {1280, 720}},
+		{"9:16 — vertical (Reels, Stories, TikTok, Shorts, Instagram Live)", {1080, 1920}, {720, 1280}},
+		{"1:1 — quadrado", {1080, 1080}, {720, 720}},
+		{"4:5 — retrato (feed)", {1080, 1350}, {864, 1080}},
+	};
+	auto *format = new QComboBox;
+	for (const auto &fm : formats)
+		format->addItem(QString::fromUtf8(fm.label), QList<QVariant>{fm.base, fm.output});
+	format->addItem(QStringLiteral("Personalizado"));
+	auto syncFormat = [format, this] {
+		int w = 0, h = 0;
+		int idx = format->count() - 1;
+		if (parseRes(m_base->currentText(), &w, &h)) {
+			for (int i = 0; i < format->count() - 1; ++i) {
+				const QSize b = format->itemData(i).toList().value(0).toSize();
+				if (std::abs(double(w) / h - double(b.width()) / b.height()) < 0.01)
+					idx = i;
+			}
+		}
+		format->blockSignals(true);
+		format->setCurrentIndex(idx);
+		format->blockSignals(false);
+	};
+	syncFormat();
+	connect(format, &QComboBox::activated, this, [this, format](int i) {
+		const QList<QVariant> d = format->itemData(i).toList();
+		if (d.size() != 2)
+			return;
+		const QSize b = d[0].toSize(), o = d[1].toSize();
+		m_base->setCurrentText(QStringLiteral("%1x%2").arg(b.width()).arg(b.height()));
+		m_output->setCurrentText(QStringLiteral("%1x%2").arg(o.width()).arg(o.height()));
+	});
+	connect(m_base, &QComboBox::currentTextChanged, this, syncFormat);
+	f->addRow(QStringLiteral("Formato da produção"), format);
 	m_fps = new QComboBox;
 	const QList<QPair<QString, QPair<int, int>>> rates = {{"24", {24, 1}},        {"25", {25, 1}},
 							      {"29.97", {30000, 1001}}, {"30", {30, 1}},
@@ -141,6 +183,11 @@ QWidget *SettingsDialog::buildVideo()
 		"codificação por Quick Sync. Saída 1080p60 em CPU (x264) tende a sobrecarregar esse hardware. "
 		"A alteração só é permitida com gravação e transmissão encerradas."));
 	f->addRow(m_videoNote);
+	f->addRow(hint(QStringLiteral(
+		"O formato vale para tudo ao mesmo tempo: monitor, gravação e todos os destinos de transmissão. "
+		"Para alternar entre programas horizontais e verticais, crie um perfil para cada formato "
+		"(seletor “Perfil” no topo). As composições guardam posições proporcionais: ao trocar o formato, "
+		"revise-as no editor (há layouts prontos para vertical).")));
 	return w;
 }
 

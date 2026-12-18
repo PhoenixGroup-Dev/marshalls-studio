@@ -41,7 +41,9 @@ Colocar uma fonte individual no ar não altera nenhuma composição. Para editar
 No Windows 10 2004+ o Marshalls Studio fica oculto das capturas de tela (Configurações → Interface), evitando o "espelho infinito". Em outros sistemas, capture outro monitor ou minimize o estúdio.
 
 ## Composições
-Editor com render ao vivo, camadas (de baixo para cima), arrastar para mover, puxar o canto para redimensionar (Shift mantém proporção), áreas de segurança, campos numéricos e layouts prontos: tela cheia, lado a lado, três, grade 2×2, apresentador+convidado, tela+câmera (PiP), apresentação+câmera lateral, destaque+duas. "Preencher" corta o excedente em vez de deixar barras.
+Editor com render ao vivo, camadas (de baixo para cima), arrastar para mover, puxar o canto para redimensionar (Shift mantém proporção), áreas de segurança, campos numéricos e layouts prontos: tela cheia, lado a lado, três, grade 2×2, apresentador+convidado, tela+câmera (PiP), apresentação+câmera lateral, destaque+duas, e os layouts **com fundo**: fundo + duas câmeras lado a lado, fundo + três, fundo + PiP, empilhado (duas/três câmeras uma sobre a outra — ideal para 9:16) e fundo + duas empilhadas. Nos layouts com fundo a **primeira camada** é o fundo em tela cheia (imagem, vídeo, tela ou outra câmera). O botão **Fundo** leva a camada selecionada para baixo de todas, em tela cheia e preenchendo. "Preencher" corta o excedente em vez de deixar barras. O editor usa a proporção do formato do perfil (16:9, 9:16…).
+
+Exemplo — duas câmeras sobre um fundo: Adicionar → Composição → layout "Fundo + duas lado a lado" → camada 1 = imagem/vídeo de fundo, camadas 2 e 3 = câmeras.
 
 ![Editor de composição](img/editor-composicao.png)
 
@@ -74,8 +76,13 @@ Como testar a sincronia: grave uma claquete (bater palmas diante da câmera) e v
 ## Gravação
 GRAVAR / PARAR GRAVAÇÃO (parar sempre pede confirmação). Formato MKV recomendado (sobrevive a quedas de energia; cópia MP4 automática opcional). Trilha 1 = programa; trilhas 2–6 = cada microfone isolado (para pós-produção). O estúdio verifica o espaço livre antes de iniciar e encerra a gravação com segurança se cair abaixo do mínimo configurado. A gravação continua mesmo que a transmissão caia.
 
+## Formato (16:9, 9:16, 1:1, 4:5)
+Configurações → Vídeo → **Formato da produção**: 16:9 (1920×1080 / 1280×720), **9:16 vertical** (1080×1920 / 720×1280 — Reels, Shorts, TikTok, live do Instagram), 1:1, 4:5 ou personalizado. O formato vale para tudo: programa, gravação, transmissão, composições e gráficos. Recomenda-se um perfil por formato (ex.: "Podcast 16:9" e "Live Vertical") — as composições de um formato não se adaptam automaticamente ao outro. Não é possível gerar 16:9 e 9:16 ao mesmo tempo (o libobs 30.2 tem um único canvas).
+
 ## Transmissão
-Configurações → Transmissão: destino (YouTube, Twitch, Facebook, personalizado), servidor, chave (guardada fora do perfil e nunca registrada em logs), codificador, bitrate, keyframe, atraso e reconexão. A validação ao vivo mostra erros (ex.: Facebook exige RTMPS) e avisos (bitrate acima do recomendado). Durante a transmissão: tempo, kb/s efetivo, quadros perdidos e %; "RECONECT." indica tentativa de reconexão. Encerrar pede confirmação.
+Configurações → Transmissão: até **4 destinos simultâneos** (ex.: YouTube + Facebook + Instagram), cada um com nome, plataforma (YouTube, Twitch, Facebook, Instagram, personalizado), servidor e chave própria; marque/desmarque para incluir ou não na próxima live. A codificação (bitrate, keyframe, codificador) é **única e compartilhada**: o vídeo é codificado uma vez e enviado a todos — o custo de CPU/GPU é o de uma transmissão, mas o upload soma (ex.: 3 destinos × 6 Mb/s ≈ 18 Mb/s + margem; a validação avisa). TRANSMITIR inicia todos os destinos marcados; se um falhar, os outros continuam. A seta ▾ ao lado de TRANSMITIR mostra o estado de cada destino e permite parar/iniciar um destino sem derrubar os demais. Instagram: a chave muda a cada live (gere no app/Live Producer), exige RTMPS e formato vertical.
+
+Demais opções: chave (guardada fora do perfil e nunca registrada em logs), codificador, bitrate, keyframe, atraso e reconexão. A validação ao vivo mostra erros (ex.: Facebook exige RTMPS) e avisos (bitrate acima do recomendado). Durante a transmissão: tempo, kb/s efetivo, quadros perdidos e %; "RECONECT." indica tentativa de reconexão. Encerrar pede confirmação.
 
 ![Gravando e transmitindo](img/gravando-transmitindo.png)
 

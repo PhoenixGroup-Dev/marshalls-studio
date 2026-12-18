@@ -144,6 +144,14 @@ const QVector<LayoutPreset> &layoutPresets()
 		{"pip_bl", QStringLiteral("Tela + câmera (canto inferior esquerdo)"), 2},
 		{"screen_side", QStringLiteral("Apresentação + câmera lateral"), 2},
 		{"feature_two", QStringLiteral("Destaque + duas câmeras"), 3},
+		// With a background: layer 1 is the background (image/video), cameras on top.
+		{"bg_two", QStringLiteral("Fundo + duas câmeras lado a lado"), 3},
+		{"bg_three", QStringLiteral("Fundo + três câmeras"), 4},
+		{"bg_pip", QStringLiteral("Fundo + tela + câmera no canto"), 3},
+		// Vertical (9:16) productions.
+		{"stack_two", QStringLiteral("Vertical: duas câmeras empilhadas"), 2},
+		{"stack_three", QStringLiteral("Vertical: três câmeras empilhadas"), 3},
+		{"bg_stack_two", QStringLiteral("Vertical: fundo + duas câmeras empilhadas"), 3},
 	};
 	return presets;
 }
@@ -151,7 +159,8 @@ const QVector<LayoutPreset> &layoutPresets()
 bool layoutUsesFill(const QString &presetId)
 {
 	return presetId == "side_by_side" || presetId == "three_up" || presetId == "host_guest" ||
-	       presetId == "feature_two" || presetId == "screen_side";
+	       presetId == "feature_two" || presetId == "screen_side" || presetId.startsWith("bg_") ||
+	       presetId.startsWith("stack_");
 }
 
 QVector<QRectF> layoutRects(const QString &id, int count)
@@ -188,6 +197,24 @@ QVector<QRectF> layoutRects(const QString &id, int count)
 		for (int i = 0; i < count; ++i)
 			r.append(i == 0 ? QRectF(0, 0, 0.66, 1)
 					: i <= 2 ? QRectF(0.66, (i - 1) * 0.5, 0.34, 0.5) : QRectF(0, 0, 1, 1));
+	} else if (id == "bg_two" || id == "bg_three" || id == "bg_stack_two" || id == "bg_pip") {
+		// Item 0 fills the canvas as the background; the cameras float on it with margins.
+		QVector<QRectF> windows;
+		if (id == "bg_two")
+			windows = {QRectF(0.05, 0.22, 0.43, 0.56), QRectF(0.52, 0.22, 0.43, 0.56)};
+		else if (id == "bg_three")
+			windows = {QRectF(0.04, 0.28, 0.293, 0.44), QRectF(0.3535, 0.28, 0.293, 0.44),
+				   QRectF(0.667, 0.28, 0.293, 0.44)};
+		else if (id == "bg_stack_two")
+			windows = {QRectF(0.06, 0.08, 0.88, 0.4), QRectF(0.06, 0.52, 0.88, 0.4)};
+		else // bg_pip: screen large, camera in the corner
+			windows = {QRectF(0.04, 0.06, 0.70, 0.88), QRectF(0.77, 0.62, 0.20, 0.32)};
+		for (int i = 0; i < count; ++i)
+			r.append(i == 0 ? QRectF(0, 0, 1, 1) : i <= windows.size() ? windows[i - 1] : QRectF(0, 0, 1, 1));
+	} else if (id == "stack_two" || id == "stack_three") {
+		const int n = id == "stack_two" ? 2 : 3;
+		for (int i = 0; i < count; ++i)
+			r.append(i < n ? QRectF(0, double(i) / n, 1, 1.0 / n) : QRectF(0, 0, 1, 1));
 	} else { // full
 		for (int i = 0; i < count; ++i)
 			r.append(QRectF(m, m, 1 - 2 * m, 1 - 2 * m));

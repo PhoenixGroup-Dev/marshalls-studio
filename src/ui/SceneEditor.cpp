@@ -35,9 +35,7 @@ SceneCanvas::SceneCanvas(Studio *studio, QWidget *parent) : QWidget(parent), m_s
 {
 	setMinimumSize(480, 270);
 	setMouseTracking(true);
-	QSizePolicy sp(QSizePolicy::Expanding, QSizePolicy::Expanding);
-	sp.setHeightForWidth(true);
-	setSizePolicy(sp);
+	setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 	m_timer = new QTimer(this);
 	connect(m_timer, &QTimer::timeout, this, &SceneCanvas::tick);
 	m_timer->start(66);
@@ -70,7 +68,8 @@ void SceneCanvas::tick()
 
 QRectF SceneCanvas::canvasRect() const
 {
-	QSizeF s(16, 9);
+	const VideoSettings &v = m_studio->profile().video;
+	QSizeF s(v.baseWidth, v.baseHeight);
 	s.scale(QSizeF(width() - 2, height() - 2), Qt::KeepAspectRatio);
 	return QRectF((width() - s.width()) / 2, (height() - s.height()) / 2, s.width(), s.height());
 }
@@ -242,8 +241,12 @@ SceneEditorDialog::SceneEditorDialog(Studio *studio, const QString &uid, QWidget
 	up->setText(QStringLiteral("Subir"));
 	auto *down = new QToolButton;
 	down->setText(QStringLiteral("Descer"));
+	auto *asBg = new QToolButton;
+	asBg->setText(QStringLiteral("Fundo"));
+	asBg->setToolTip(QStringLiteral("Usar a camada selecionada como fundo: vai para baixo de todas e ocupa a tela inteira"));
 	itemBtns->addWidget(add);
 	itemBtns->addWidget(remove);
+	itemBtns->addWidget(asBg);
 	itemBtns->addStretch(1);
 	itemBtns->addWidget(down);
 	itemBtns->addWidget(up);
@@ -270,7 +273,9 @@ SceneEditorDialog::SceneEditorDialog(Studio *studio, const QString &uid, QWidget
 	auto *pv = new QVBoxLayout(presets);
 	for (const auto &lp : layoutPresets()) {
 		auto *b = new QPushButton(lp.label);
-		b->setToolTip(QStringLiteral("Usa as %1 primeiras camadas").arg(lp.minItems));
+		b->setToolTip(lp.id.startsWith("bg_")
+				      ? QStringLiteral("Camada 1 = fundo (imagem ou vídeo); as seguintes ficam por cima")
+				      : QStringLiteral("Usa as %1 primeiras camadas").arg(lp.minItems));
 		const QString id = lp.id;
 		connect(b, &QPushButton::clicked, this, [this, id] { applyPreset(id); });
 		pv->addWidget(b);
@@ -332,6 +337,19 @@ SceneEditorDialog::SceneEditorDialog(Studio *studio, const QString &uid, QWidget
 		connect(s, &QDoubleSpinBox::valueChanged, this, fieldsChanged);
 	connect(m_fill, &QCheckBox::toggled, this, fieldsChanged);
 	connect(m_visible, &QCheckBox::toggled, this, fieldsChanged);
+	connect(asBg, &QToolButton::clicked, this, [this] {
+		const int i = m_items->currentRow();
+		if (i < 0)
+			return;
+		SceneItemConfig it = m_cfg.items.takeAt(i);
+		it.rect = QRectF(0, 0, 1, 1);
+		it.fill = true;
+		it.visible = true;
+		m_cfg.items.prepend(it);
+		rebuildList();
+		m_items->setCurrentRow(0);
+		push();
+	});
 	connect(remove, &QToolButton::clicked, this, [this] {
 		const int i = m_items->currentRow();
 		if (i < 0)
