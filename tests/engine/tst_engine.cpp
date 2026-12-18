@@ -711,6 +711,12 @@ void TstEngine::t10_twoMicrophonesIndependent()
 	QTest::qWait(800);
 	const double m440 = mix.goertzel(440), m880 = mix.goertzel(880);
 	qInfo() << "mic A muted: 440Hz" << m440 << "880Hz" << m880;
+	if (m440 >= a440 * 0.05) // which device does each capture/player stream use?
+		qInfo().noquote() << "routing:"
+				  << run("bash", {"-c", "pactl list short sinks; pactl list short sources; "
+							"pactl list sink-inputs | grep -E 'Sink:|media.name'; "
+							"pactl list source-outputs | grep -E 'Source:|media.name|application.name'"})
+							 .simplified();
 	QVERIFY(m440 < a440 * 0.05);
 	QVERIFY(m880 > a880 * 0.5);
 

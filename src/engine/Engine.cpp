@@ -1080,6 +1080,16 @@ void Engine::reconnectSource(const QString &uid)
 		obs_data_set_bool(settings, "active", true);
 	}
 #endif
+	if (s->cfg.kind == SourceKind::AudioInput || s->cfg.kind == SourceKind::AudioOutput) {
+		// Audio capture plugins (PulseAudio, WASAPI) ignore an update with the
+		// same device, and a stream whose device vanished may have been moved
+		// by the audio server to another device: switch away and back to force
+		// a fresh stream on the right device.
+		const QString dev = QString::fromUtf8(obs_data_get_string(settings, "device_id"));
+		obs_data_set_string(settings, "device_id", dev == QLatin1String("default") ? "" : "default");
+		obs_source_update(s->source, settings);
+		obs_data_set_string(settings, "device_id", dev.toUtf8().constData());
+	}
 	obs_source_update(s->source, settings);
 	obs_data_release(settings);
 	s->lastFrameMs = s->lastPacketMs = nowMs();

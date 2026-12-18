@@ -25,6 +25,13 @@ start() {
 		pulseaudio --daemonize=yes --exit-idle-time=-1 --log-target=file:"$MS_TEST_ENV/pulse.log" 2>/dev/null
 		for _ in $(seq 1 20); do pactl info >/dev/null 2>&1 && break; sleep 0.2; done
 	fi
+	# Deterministic routing: no automatic policies moving streams between devices
+	# (remembered devices, "switch to the newest sink", roles, filters).
+	for m in module-stream-restore module-switch-on-connect module-switch-on-port-available \
+		module-intended-roles module-filter-heuristics module-filter-apply module-role-cork \
+		module-device-restore module-default-device-restore module-udev-detect; do
+		pactl unload-module "$m" >/dev/null 2>&1 || true
+	done
 	# Monitoring sink first, as the default: PulseAudio moves streams that sit on
 	# the default sink when the default changes, so setting it after the players
 	# started would drag the first player (ms_play_a was the default) along.
