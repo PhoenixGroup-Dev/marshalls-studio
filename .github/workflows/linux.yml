@@ -19,7 +19,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -t noble-backports libobs-dev obs-studio
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y cmake ninja-build g++ qt6-base-dev qt6-base-dev-tools \
             qt6-translations-l10n libgl1-mesa-dev libgl1-mesa-dri xvfb x11-xserver-utils pulseaudio pulseaudio-utils \
-            nginx-light libnginx-mod-rtmp ffmpeg
+            nginx-light libnginx-mod-rtmp ffmpeg gdb
       - name: Build
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
@@ -36,8 +36,15 @@ jobs:
           echo "::notice title=pulse::$(pactl list short sources | sed ':a;N;$!ba;s/\n/%0A/g')%0A$(pactl list short sink-inputs | sed ':a;N;$!ba;s/\n/%0A/g')"
           export DISPLAY=:99
           set +e
-          ./build/tests/engine/tst_engine > engine-tests.log 2>&1
+          # Under gdb so a crash leaves a backtrace (the exit code is the test's).
+          gdb -q -batch -return-child-result -ex "handle SIGPIPE nostop noprint" -ex run \
+            -ex "bt 25" -ex "thread apply all bt 8" --args ./build/tests/engine/tst_engine > engine-tests.log 2>&1
           rc=$?
+          if grep -q "received signal" engine-tests.log; then
+            sed -n '/received signal/,$p' engine-tests.log | grep -E "received signal|^#" | head -45 |
+              sed ':a;N;$!ba;s/\n/%0A/g' | sed 's/^/::error title=engine tests crashed::/'
+            rc=134
+          fi
           # Failures and measurements as annotations (readable without raw logs).
           grep -E "^(FAIL|   Loc|QINFO)" engine-tests.log | head -60 | sed ':a;N;$!ba;s/\n/%0A/g' | sed 's/^/::notice title=engine tests::/'
           grep -E "^Totals" engine-tests.log

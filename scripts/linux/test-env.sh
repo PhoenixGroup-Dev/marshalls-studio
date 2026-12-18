@@ -25,6 +25,11 @@ start() {
 		pulseaudio --daemonize=yes --exit-idle-time=-1 --log-target=file:"$MS_TEST_ENV/pulse.log" 2>/dev/null
 		for _ in $(seq 1 20); do pactl info >/dev/null 2>&1 && break; sleep 0.2; done
 	fi
+	# Monitoring sink first, as the default: PulseAudio moves streams that sit on
+	# the default sink when the default changes, so setting it after the players
+	# started would drag the first player (ms_play_a was the default) along.
+	pactl list short sinks | grep -q ms_monitor || pactl load-module module-null-sink sink_name=ms_monitor >/dev/null
+	pactl set-default-sink ms_monitor >/dev/null 2>&1 || true
 	# Two independent "microphones": a tone played in real time (10 ms packets,
 	# like real capture hardware) into a null sink, exposed as a capture source.
 	for spec in "a:440" "b:880"; do
@@ -82,8 +87,8 @@ start() {
 		done
 		has_signal "$n" && echo "virtual mic $n: signal OK" || echo "WARNING: virtual mic $n still silent"
 	done
-	pactl list short sinks | grep -q ms_monitor || pactl load-module module-null-sink sink_name=ms_monitor >/dev/null
-	pactl set-default-sink ms_monitor >/dev/null 2>&1 || true
+	# Players stay pinned even if something changed the routing meanwhile.
+	pin_players
 
 	cat >"$MS_TEST_ENV/nginx/nginx.conf" <<CONF
 load_module /usr/lib/nginx/modules/ngx_rtmp_module.so;
