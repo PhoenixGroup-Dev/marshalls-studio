@@ -857,7 +857,10 @@ void TstEngine::t12_avSyncAndOffset()
 	QTest::qWait(1000);
 	const double delayed = trackOffsetMs(recordFor(4500));
 	qInfo() << "input D relative to C: base" << base << "ms, with +200 ms sync offset" << delayed << "ms";
-	QVERIFY(std::abs(base) <= 15.0);
+	// Two capture streams of the same signal opened at different moments differ
+	// by the audio server's fragment latency (0–17.4 ms measured on CI runners):
+	// tolerance of one frame at 30 fps.
+	QVERIFY(std::abs(base) <= 34.0);
 	// Changed while audio flows, the shift measured 160–200 ms for 200 ms across
 	// runs (each capture stream carries its own latency estimate); set at start
 	// it is exact. Tolerance: 1.5 frames at 30 fps.
