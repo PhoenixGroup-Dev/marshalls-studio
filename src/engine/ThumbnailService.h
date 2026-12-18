@@ -32,7 +32,9 @@ public:
 
 	// width: thumbnail width in pixels (height follows 16:9); fps: update rate.
 	void setQuality(int width, int fps);
-	void add(const QString &key, obs_source_t *source);
+	// detailMaxSide > 0: render at the source's own proportions (9:16, 1:1…)
+	// fitted in a detailMaxSide box, for large previews such as the editor.
+	void add(const QString &key, obs_source_t *source, int detailMaxSide = 0);
 	void remove(const QString &key);
 	void setPaused(const QString &key, bool paused);
 	void enableProgramCapture(bool on);

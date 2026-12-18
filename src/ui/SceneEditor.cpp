@@ -41,6 +41,12 @@ SceneCanvas::SceneCanvas(Studio *studio, QWidget *parent) : QWidget(parent), m_s
 	m_timer->start(66);
 }
 
+SceneCanvas::~SceneCanvas()
+{
+	if (!m_previewUid.isEmpty())
+		m_studio->engine().setScenePreview(m_previewUid, false);
+}
+
 void SceneCanvas::setScene(const SceneConfig &cfg)
 {
 	m_cfg = cfg;
@@ -57,8 +63,19 @@ void SceneCanvas::setSelected(int index)
 
 void SceneCanvas::tick()
 {
+	// Large capture at the canvas proportions; the composition may only exist in
+	// the engine after the first edit, so keep trying until it does.
+	if (m_previewUid != m_cfg.uid) {
+		if (!m_previewUid.isEmpty())
+			m_studio->engine().setScenePreview(m_previewUid, false);
+		m_previewUid.clear();
+		if (!m_cfg.uid.isEmpty() && m_studio->engine().setScenePreview(m_cfg.uid, true))
+			m_previewUid = m_cfg.uid;
+	}
 	quint64 serial = 0;
-	const QImage img = m_studio->engine().thumbnails().latest(QStringLiteral("scene:") + m_cfg.uid, &serial);
+	QImage img = m_studio->engine().thumbnails().latest(QStringLiteral("editor:") + m_cfg.uid, &serial);
+	if (img.isNull()) // not captured yet: small grid thumbnail meanwhile
+		img = m_studio->engine().thumbnails().latest(QStringLiteral("scene:") + m_cfg.uid, &serial);
 	if (serial != m_serial) {
 		m_serial = serial;
 		m_image = img;
@@ -94,7 +111,16 @@ void SceneCanvas::paintEvent(QPaintEvent *)
 	const QRectF c = canvasRect();
 	p.fillRect(c, Qt::black);
 	if (!m_image.isNull())
-		p.drawImage(c, m_image);
+	{
+		// Draw only the part of the image with the canvas proportions (the
+		// small grid thumbnail is letterboxed in 16:9).
+		QSizeF part = c.size();
+		part.scale(m_image.size(), Qt::KeepAspectRatio);
+		const QRectF src((m_image.width() - part.width()) / 2, (m_image.height() - part.height()) / 2,
+				 part.width(), part.height());
+		p.setRenderHint(QPainter::SmoothPixmapTransform);
+		p.drawImage(c, m_image, src);
+	}
 	// Safe areas (action 93%, title 90%).
 	QPen safe(QColor(255, 255, 255, 40), 1, Qt::DashLine);
 	p.setPen(safe);

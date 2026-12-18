@@ -18,6 +18,7 @@ struct ThumbnailService::Job {
 	bool staged = false;
 	bool paused = false;
 	unsigned phase = 0;
+	int detail = 0;
 
 	QMutex imageMutex;
 	QImage image;
@@ -81,10 +82,11 @@ void ThumbnailService::setQuality(int width, int fps)
 	m_interval = std::max(1, int(baseFps / std::clamp(fps, 1, 60) + 0.5));
 }
 
-void ThumbnailService::add(const QString &key, obs_source_t *source)
+void ThumbnailService::add(const QString &key, obs_source_t *source, int detailMaxSide)
 {
 	auto job = std::make_shared<Job>();
 	job->key = key;
+	job->detail = detailMaxSide > 0 ? std::clamp(detailMaxSide, 64, 1920) : 0;
 	job->weak = obs_source_get_weak_source(source);
 	std::shared_ptr<Job> old;
 	{
@@ -241,6 +243,11 @@ void ThumbnailService::processJob(Job &job, bool program)
 			return;
 		srcW = obs_source_get_width(src);
 		srcH = obs_source_get_height(src);
+		if (job.detail > 0 && srcW > 0 && srcH > 0) {
+			const double k = double(job.detail) / std::max(srcW, srcH);
+			w = std::max(2, int(srcW * k)) & ~1;
+			h = std::max(2, int(srcH * k)) & ~1;
+		}
 	}
 
 	if (!job.texrender)

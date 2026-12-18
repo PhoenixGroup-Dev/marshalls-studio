@@ -277,6 +277,7 @@ private slots:
 	void t05_transitionIsReal();
 	void t06_fadeToBlack();
 	void t07_compositionKeepsSources();
+	void t07a_liveEditingDoesNotFreeze();
 	void t07b_verticalWithBackground();
 	void t08_lowerThirdOnProgram();
 	void t09_overlayOnProgram();
@@ -563,6 +564,41 @@ void TstEngine::t07_compositionKeepsSources()
 	studio->updateScene(edit);
 	QVERIFY(waitProgramColor(0.25, 0.5, QColor(32, 192, 32)));
 	QCOMPARE(studio->gridOrder().size(), 6);
+}
+
+// Editing an on-air composition the way the editor does (one update per mouse
+// move, presets that reorder layers) must never block: layers with "fill" own
+// a texture, and destroying one while holding the scene lock deadlocked with
+// the render thread.
+void TstEngine::t07a_liveEditingDoesNotFreeze()
+{
+	SceneConfig base = *studio->profile().findScene(scene);
+	for (auto &it : base.items)
+		it.fill = true;
+	studio->updateScene(base);
+	QElapsedTimer total, step;
+	total.start();
+	qint64 maxStep = 0;
+	for (int i = 0; i < 300; ++i) {
+		SceneConfig edit = base;
+		if (i % 10 == 0)
+			std::reverse(edit.items.begin(), edit.items.end()); // structure change
+		const double d = (i % 20) * 0.005;
+		edit.items[0].rect.translate(d, d / 2);
+		step.start();
+		studio->updateScene(edit);
+		maxStep = std::max(maxStep, step.elapsed());
+		// Like mouse moves: the layers get drawn (and get their textures)
+		// between edits.
+		QTest::qWait(i % 3 == 0 ? 34 : 5);
+		QVERIFY2(total.elapsed() < 60000, "composition edits stalled");
+	}
+	qInfo() << "300 live edits in" << total.elapsed() << "ms, slowest" << maxStep << "ms";
+	QVERIFY(maxStep < 500);
+	// Back to the layout t07 left on air: green left, red right.
+	studio->updateScene(base);
+	QVERIFY(waitProgramColor(0.25, 0.5, QColor(32, 192, 32)));
+	QVERIFY(waitProgramColor(0.75, 0.5, QColor(224, 32, 32)));
 }
 
 // 9:16 production with a background layer and two stacked cameras.

@@ -24,6 +24,7 @@ class SceneCanvas : public QWidget {
 	Q_OBJECT
 public:
 	SceneCanvas(Studio *studio, QWidget *parent = nullptr);
+	~SceneCanvas() override;
 	void setScene(const SceneConfig &cfg);
 	void setSelected(int index);
 	int selected() const { return m_selected; }
@@ -55,6 +56,7 @@ private:
 	QPointF m_dragStart;
 	QRectF m_startRect;
 	QTimer *m_timer;
+	QString m_previewUid; // composition with an active large capture
 };
 
 class SceneEditorDialog : public QDialog {

@@ -14,7 +14,7 @@ Tudo o que não pôde ser exercitado aqui está listado em `HARDWARE_TEST_PLAN.m
 **30 aprovados, 0 reprovados.** Cobrem: ida e volta do modelo JSON; saneamento de valores inválidos; remoção de itens de cena órfãos; persistência que não regrava arquivo idêntico; recuperação de perfil corrompido pelo `.bak` com quarentena; migração v1→v2 com cópia do original; preservação de perfil de versão mais nova; renomear/remover perfil; detecção de dispositivo duplicado; nomes únicos; máquina de estados do programa (corte, transição, rejeição durante transição/FTB, "já está no ar", ciclo do FTB, remoção do que está no ar, voltar ao anterior); atalhos (padrões sem conflito, conflito desativa ambos, combinações proibidas, ida e volta); redação de segredos; rotação de logs e chave ausente do log; armazenamento de segredo; estimativa de disco; validação de transmissão; layouts dentro do canvas; avisos de eco/duplicação; curva do fader monotônica e inversível.
 
 ## 2. Integração com o motor real — `tests/engine/tst_engine.cpp`
-**25 aprovados, 0 reprovados** (execução completa local, incluindo multistream e formato vertical). Cada asserção inspeciona a saída real.
+**26 aprovados, 0 reprovados** (execução completa local, incluindo multistream e formato vertical). Cada asserção inspeciona a saída real.
 
 | Teste | Requisito | Verificação e resultado medido |
 |---|---|---|
@@ -25,6 +25,7 @@ Tudo o que não pôde ser exercitado aqui está listado em `HARDWARE_TEST_PLAN.m
 | t05 | Transição real | Fade de 1,5 s: pixel no meio = **rgb(98,137,32)** (mistura vermelho/verde, progresso 0,39); comando concorrente recusado; fonte final correta |
 | t06 | Fade para preto | Saída preta (≤12) e retorno à fonte |
 | t07 | Composição não destrói fontes | Lado a lado: metade esquerda vermelha, direita verde; miniatura da fonte individual intacta; edição no ar aplicada atomicamente |
+| t07a | Edição ao vivo sem travar | 300 edições de uma composição no ar (camadas com "Preencher", reordenações e movimentos como ao arrastar no editor): a mais lenta levou 15 ms. Com o código anterior o teste **travava sempre** (deadlock entre a trava da cena e o contexto gráfico, confirmado por backtrace) |
 | t07b | Formato vertical 9:16 com fundo | Canvas 720×1280, layout "fundo + duas empilhadas": pixels do fundo, da câmera de cima e da de baixo corretos; lower third dentro do canvas; volta ao 16:9 |
 | t08 | Lower third na saída | Cor de destaque presente na região do gráfico; permanece após corte; sai ao remover; sai sozinho após a duração |
 | t09 | Logotipo | Aparece e é removido por "Limpar tudo" |

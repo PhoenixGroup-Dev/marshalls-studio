@@ -1468,46 +1468,78 @@ void Engine::pollHealth()
 // compositions
 // ---------------------------------------------------------------------------
 
+// Places one composition layer (normalized rect -> canvas pixels).
+static void applyItemLayout(obs_sceneitem_t *item, const SceneItemConfig &it, double W, double H)
+{
+	vec2 pos{float(it.rect.x() * W), float(it.rect.y() * H)};
+	vec2 bounds{float(it.rect.width() * W), float(it.rect.height() * H)};
+	obs_sceneitem_set_alignment(item, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+	obs_sceneitem_set_pos(item, &pos);
+	obs_sceneitem_set_bounds_type(item, it.fill ? OBS_BOUNDS_SCALE_OUTER : OBS_BOUNDS_SCALE_INNER);
+	obs_sceneitem_set_bounds_alignment(item, OBS_ALIGN_CENTER);
+	obs_sceneitem_set_bounds(item, &bounds);
+	obs_sceneitem_set_bounds_crop(item, it.fill);
+	obs_sceneitem_crop crop{it.cropLeft, it.cropTop, it.cropRight, it.cropBottom};
+	obs_sceneitem_set_crop(item, &crop);
+	obs_sceneitem_set_visible(item, it.visible);
+}
+
 void Engine::buildSceneItems(obs_scene_t *scene, const SceneConfig &cfg)
 {
+	// Sources of the layers, bottom to top, as the composition wants them.
+	std::vector<obs_source_t *> wanted;
+	std::vector<const SceneItemConfig *> wantedCfg;
+	for (const auto &it : cfg.items) {
+		if (obs_source_t *src = obsSource(it.sourceUid)) {
+			wanted.push_back(src);
+			wantedCfg.push_back(&it);
+		}
+	}
 	struct Ctx {
-		Engine *self;
-		const SceneConfig *cfg;
-	} ctx{this, &cfg};
+		const std::vector<obs_source_t *> *wanted;
+		const std::vector<const SceneItemConfig *> *cfg;
+		double W, H;
+		// Removed items keep a reference so that they are destroyed only after
+		// the scene lock is released: destroying an item may enter the graphics
+		// context, and the render thread holds that context while it waits for
+		// this scene's lock (deadlock otherwise).
+		std::vector<obs_sceneitem_t *> removed;
+	} ctx{&wanted, &wantedCfg, double(m_video.baseWidth), double(m_video.baseHeight), {}};
 	obs_scene_atomic_update(
 		scene,
 		[](void *data, obs_scene_t *sc) {
 			auto *c = static_cast<Ctx *>(data);
-			// Remove previous items.
+			std::vector<obs_sceneitem_t *> current;
 			obs_scene_enum_items(
 				sc,
-				[](obs_scene_t *, obs_sceneitem_t *item, void *) {
-					obs_sceneitem_remove(item);
+				[](obs_scene_t *, obs_sceneitem_t *item, void *p) {
+					static_cast<std::vector<obs_sceneitem_t *> *>(p)->push_back(item);
 					return true;
 				},
-				nullptr);
-			const double W = c->self->m_video.baseWidth, H = c->self->m_video.baseHeight;
-			for (const auto &it : c->cfg->items) {
-				obs_source_t *src = c->self->obsSource(it.sourceUid);
-				if (!src)
-					continue;
-				obs_sceneitem_t *item = obs_scene_add(sc, src);
-				if (!item)
-					continue;
-				vec2 pos{float(it.rect.x() * W), float(it.rect.y() * H)};
-				vec2 bounds{float(it.rect.width() * W), float(it.rect.height() * H)};
-				obs_sceneitem_set_alignment(item, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
-				obs_sceneitem_set_pos(item, &pos);
-				obs_sceneitem_set_bounds_type(item, it.fill ? OBS_BOUNDS_SCALE_OUTER : OBS_BOUNDS_SCALE_INNER);
-				obs_sceneitem_set_bounds_alignment(item, OBS_ALIGN_CENTER);
-				obs_sceneitem_set_bounds(item, &bounds);
-				obs_sceneitem_set_bounds_crop(item, it.fill);
-				obs_sceneitem_crop crop{it.cropLeft, it.cropTop, it.cropRight, it.cropBottom};
-				obs_sceneitem_set_crop(item, &crop);
-				obs_sceneitem_set_visible(item, it.visible);
+				&current);
+			bool same = current.size() == c->wanted->size();
+			for (size_t i = 0; same && i < current.size(); ++i)
+				same = obs_sceneitem_get_source(current[i]) == (*c->wanted)[i];
+			if (same) {
+				// Same layers in the same order: only move/resize (cheap, and the
+				// sources stay active — no camera restart while dragging).
+				for (size_t i = 0; i < current.size(); ++i)
+					applyItemLayout(current[i], *(*c->cfg)[i], c->W, c->H);
+				return;
+			}
+			for (obs_sceneitem_t *item : current) {
+				obs_sceneitem_addref(item);
+				c->removed.push_back(item);
+				obs_sceneitem_remove(item);
+			}
+			for (size_t i = 0; i < c->wanted->size(); ++i) {
+				if (obs_sceneitem_t *item = obs_scene_add(sc, (*c->wanted)[i]))
+					applyItemLayout(item, *(*c->cfg)[i], c->W, c->H);
 			}
 		},
 		&ctx);
+	for (obs_sceneitem_t *item : ctx.removed)
+		obs_sceneitem_release(item);
 }
 
 bool Engine::createScene(const SceneConfig &cfg)
@@ -1529,6 +1561,18 @@ bool Engine::createScene(const SceneConfig &cfg)
 	return true;
 }
 
+bool Engine::setScenePreview(const QString &uid, bool on)
+{
+	const QString key = QStringLiteral("editor:") + uid;
+	obs_scene_t *scene = m_scenes.value(uid);
+	if (on && scene) {
+		m_thumbs->add(key, obs_scene_get_source(scene), 960);
+		return true;
+	}
+	m_thumbs->remove(key);
+	return false;
+}
+
 void Engine::updateScene(const SceneConfig &cfg)
 {
 	obs_scene_t *scene = m_scenes.value(cfg.uid);
@@ -1545,6 +1589,7 @@ void Engine::removeScene(const QString &uid)
 	if (!scene)
 		return;
 	m_thumbs->remove(QStringLiteral("scene:") + uid);
+	m_thumbs->remove(QStringLiteral("editor:") + uid);
 	obs_scene_release(scene);
 }
 

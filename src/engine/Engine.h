@@ -150,6 +150,9 @@ public:
 
 	// ---- services ------------------------------------------------------------
 	ThumbnailService &thumbnails() { return *m_thumbs; }
+	// Large capture of a composition at the canvas proportions, published as
+	// "editor:<uid>" while on (used by the composition editor).
+	bool setScenePreview(const QString &uid, bool on);
 	OutputManager &outputs() { return *m_outputs; }
 
 	// Audio channels with an isolated recording track, in track order.
