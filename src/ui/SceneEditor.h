@@ -44,6 +44,7 @@ protected:
 private:
 	QRectF canvasRect() const;
 	QRectF toWidget(const QRectF &n) const;
+	QRectF visibleRect(int index) const; // normalized area where the layer's image really is
 	QPointF toNorm(const QPointF &w) const;
 	void tick();
 
@@ -55,6 +56,7 @@ private:
 	enum class Drag { None, Move, Resize } m_drag = Drag::None;
 	QPointF m_dragStart;
 	QRectF m_startRect;
+	bool m_keepAspect = false; // resizing a fitted layer keeps the image proportions
 	QTimer *m_timer;
 	QString m_previewUid; // composition with an active large capture
 };

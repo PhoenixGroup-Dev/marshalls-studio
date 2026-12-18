@@ -26,7 +26,7 @@ ObsDisplay::ObsDisplay(QWidget *parent) : QWidget(parent)
 	setAttribute(Qt::WA_OpaquePaintEvent);
 	setAttribute(Qt::WA_DontCreateNativeAncestors);
 	setAttribute(Qt::WA_NativeWindow);
-	setMinimumSize(160, 90);
+	setMinimumSize(16, 16); // sized by ProgramMonitor to the canvas proportions
 }
 
 ObsDisplay::~ObsDisplay()
@@ -166,8 +166,19 @@ ProgramMonitor::ProgramMonitor(Studio *studio, QWidget *parent) : QWidget(parent
 	m_frame->setAutoFillBackground(true);
 	auto *fl = new QVBoxLayout(m_frame);
 	fl->setContentsMargins(2, 2, 2, 2);
-	m_display = new ObsDisplay;
-	fl->addWidget(m_display);
+	// The native display window gets exactly the canvas proportions (16:9, 9:16…)
+	// instead of letterboxing inside a wide swapchain: nothing outside the image
+	// is left to the graphics driver (D3D11 showed a stray band beside a 9:16
+	// canvas).
+	m_stage = new QWidget;
+	m_stage->setAutoFillBackground(true);
+	QPalette sp = m_stage->palette();
+	sp.setColor(QPalette::Window, QColor(14, 12, 11));
+	m_stage->setPalette(sp);
+	m_stage->setMinimumSize(160, 90);
+	m_stage->installEventFilter(this);
+	fl->addWidget(m_stage);
+	m_display = new ObsDisplay(m_stage);
 	v->addWidget(m_frame, 1);
 
 	auto *timer = new QTimer(this);
@@ -224,6 +235,27 @@ void ProgramMonitor::refresh()
 	QPalette p = m_frame->palette();
 	p.setColor(QPalette::Window, live ? theme::program : theme::line);
 	m_frame->setPalette(p);
+	layoutDisplay(); // the format may have changed
+}
+
+bool ProgramMonitor::eventFilter(QObject *o, QEvent *e)
+{
+	if (o == m_stage && e->type() == QEvent::Resize)
+		layoutDisplay();
+	return QWidget::eventFilter(o, e);
+}
+
+void ProgramMonitor::layoutDisplay()
+{
+	if (!m_stage || !m_display)
+		return;
+	const VideoSettings &v = m_studio->profile().video;
+	QSize s(std::max(1, v.baseWidth), std::max(1, v.baseHeight));
+	s.scale(m_stage->size(), Qt::KeepAspectRatio);
+	s = s.expandedTo(QSize(16, 16));
+	const QRect r(QPoint((m_stage->width() - s.width()) / 2, (m_stage->height() - s.height()) / 2), s);
+	if (m_display->geometry() != r)
+		m_display->setGeometry(r);
 }
 
 void ProgramMonitor::tick()

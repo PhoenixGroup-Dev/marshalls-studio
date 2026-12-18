@@ -98,6 +98,25 @@ QRectF SceneCanvas::toWidget(const QRectF &n) const
 		      n.height() * c.height());
 }
 
+// Without "fill" the image is fitted (letterboxed) inside the layer area: the
+// box the operator grabs must be the image itself, not the empty area.
+QRectF SceneCanvas::visibleRect(int index) const
+{
+	const auto &it = m_cfg.items[index];
+	if (it.fill)
+		return it.rect;
+	const auto rt = m_studio->engine().runtime(it.sourceUid);
+	const double sw = rt.width - it.cropLeft - it.cropRight, sh = rt.height - it.cropTop - it.cropBottom;
+	const VideoSettings &v = m_studio->profile().video;
+	if (sw <= 0 || sh <= 0 || v.baseWidth <= 0 || v.baseHeight <= 0)
+		return it.rect;
+	const double W = v.baseWidth, H = v.baseHeight;
+	const double lw = it.rect.width() * W, lh = it.rect.height() * H;
+	const double k = std::min(lw / sw, lh / sh);
+	const double cw = sw * k, ch = sh * k;
+	return QRectF((it.rect.x() * W + (lw - cw) / 2) / W, (it.rect.y() * H + (lh - ch) / 2) / H, cw / W, ch / H);
+}
+
 QPointF SceneCanvas::toNorm(const QPointF &w) const
 {
 	const QRectF c = canvasRect();
@@ -130,7 +149,7 @@ void SceneCanvas::paintEvent(QPaintEvent *)
 	p.setRenderHint(QPainter::Antialiasing);
 	for (int i = 0; i < m_cfg.items.size(); ++i) {
 		const auto &it = m_cfg.items[i];
-		const QRectF r = toWidget(it.rect);
+		const QRectF r = toWidget(visibleRect(i));
 		const bool sel = i == m_selected;
 		p.setPen(QPen(sel ? theme::focus : QColor(255, 255, 255, 90), sel ? 2 : 1, it.visible ? Qt::SolidLine : Qt::DotLine));
 		p.setBrush(Qt::NoBrush);
@@ -152,21 +171,23 @@ void SceneCanvas::mousePressEvent(QMouseEvent *e)
 {
 	const QPointF pos = e->position();
 	if (m_selected >= 0 && m_selected < m_cfg.items.size()) {
-		const QRectF r = toWidget(m_cfg.items[m_selected].rect);
+		const QRectF r = toWidget(visibleRect(m_selected));
 		if (QRectF(r.right() - 8, r.bottom() - 8, 16, 16).contains(pos)) {
 			m_drag = Drag::Resize;
 			m_dragStart = pos;
-			m_startRect = m_cfg.items[m_selected].rect;
+			m_startRect = visibleRect(m_selected);
+			m_keepAspect = !m_cfg.items[m_selected].fill && m_startRect != m_cfg.items[m_selected].rect;
 			return;
 		}
 	}
 	for (int i = int(m_cfg.items.size()) - 1; i >= 0; --i) { // topmost first
-		if (toWidget(m_cfg.items[i].rect).contains(pos)) {
+		if (toWidget(visibleRect(i)).contains(pos)) {
 			m_selected = i;
 			emit itemSelected(i);
 			m_drag = Drag::Move;
 			m_dragStart = pos;
-			m_startRect = m_cfg.items[i].rect;
+			m_startRect = visibleRect(i); // dragging tightens the layer to its image
+			m_keepAspect = false;
 			update();
 			return;
 		}
@@ -194,10 +215,13 @@ void SceneCanvas::mouseMoveEvent(QMouseEvent *e)
 	} else {
 		double w = std::max(0.03, m_startRect.width() + d.x());
 		double h = std::max(0.03, m_startRect.height() + d.y());
-		if (e->modifiers() & Qt::ShiftModifier) // keep the original aspect
+		if (m_keepAspect || (e->modifiers() & Qt::ShiftModifier)) // keep the proportions
 			h = w * m_startRect.height() / m_startRect.width();
 		r.setWidth(snap(r.x() + w) - r.x());
-		r.setHeight(snap(r.y() + h) - r.y());
+		if (m_keepAspect) // the image proportions win over snapping
+			r.setHeight(r.width() * m_startRect.height() / m_startRect.width());
+		else
+			r.setHeight(snap(r.y() + h) - r.y());
 	}
 	m_cfg.items[m_selected].rect = r;
 	emit rectChanged(m_selected, r);

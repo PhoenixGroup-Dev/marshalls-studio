@@ -44,9 +44,12 @@ public:
 
 private:
 	void tick();
+	void layoutDisplay();
+	bool eventFilter(QObject *o, QEvent *e) override;
 	Studio *m_studio;
 	ObsDisplay *m_display;
 	QWidget *m_frame;
+	QWidget *m_stage = nullptr; // dark area; the display inside has the canvas proportions
 	QLabel *m_onAir;
 	QLabel *m_state;
 	QLabel *m_format;
