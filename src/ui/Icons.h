@@ -12,7 +12,7 @@ enum class Icon {
 	Camera, Screen, Window, Film, Image, Slides, Color, Mic, MicOff, Speaker, Headphones,
 	Layers, Plus, Gear, Record, Stop, Broadcast, Play, Pause, Restart, Cut, Auto, FadeBlack,
 	Text, Eye, EyeOff, Trash, Edit, Refresh, Warning, Unplugged, Folder, Keyboard, Sliders,
-	Clock, Logo, Grid, Duplicate, More,
+	Clock, Logo, Grid, Duplicate, More, ChevronDown,
 };
 
 class Icons {

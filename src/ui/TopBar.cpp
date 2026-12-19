@@ -125,8 +125,10 @@ TopBar::TopBar(Studio *studio, QWidget *parent) : QWidget(parent), m_studio(stud
 	connect(m_live, &QPushButton::clicked, this, &TopBar::streamToggleRequested);
 	// Per-destination control (start/stop one platform while the others stay live).
 	m_destinations = new QToolButton;
-	m_destinations->setText(QStringLiteral("\u25BE"));
-	m_destinations->setFixedSize(22, 30);
+	m_destinations->setIcon(Icons::icon(Icon::ChevronDown));
+	m_destinations->setIconSize(QSize(14, 14));
+	m_destinations->setFixedSize(24, 30);
+	m_destinations->setStyleSheet(QStringLiteral("QToolButton { padding: 0px; }")); // the global 10 px padding left no room
 	m_destinations->setFocusPolicy(Qt::NoFocus);
 	m_destinations->setToolTip(QStringLiteral("Destinos da transmissão"));
 	h->insertWidget(h->indexOf(m_live) + 1, m_destinations);

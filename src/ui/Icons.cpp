@@ -381,6 +381,14 @@ void Icons::paint(QPainter &p, Icon icon, const QRectF &r, const QColor &color)
 		for (int i = 0; i < 3; ++i)
 			fill([&] { QPainterPath d; d.addEllipse(QPointF(6 + i * 6, 12), 1.5, 1.5); return d; }());
 		break;
+	case Icon::ChevronDown: {
+		QPainterPath c;
+		c.moveTo(6, 9.5);
+		c.lineTo(12, 15.5);
+		c.lineTo(18, 9.5);
+		p.drawPath(c);
+		break;
+	}
 	}
 	p.restore();
 }

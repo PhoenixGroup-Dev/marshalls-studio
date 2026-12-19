@@ -153,16 +153,58 @@ QWidget *SettingsDialog::buildVideo()
 		format->blockSignals(false);
 	};
 	syncFormat();
-	connect(format, &QComboBox::activated, this, [this, format](int i) {
+	// Output quality as a choice: the output resolution follows the production
+	// format (no typing), as a fraction of the canvas.
+	auto *quality = new QComboBox;
+	quality->addItem(QStringLiteral("Máxima — igual à produção (ex.: 1080p)"), 1.0);
+	quality->addItem(QStringLiteral("Equilibrada — 720p (mais leve para o computador e a internet)"), 2.0 / 3.0);
+	quality->addItem(QStringLiteral("Leve — 480p (internet fraca)"), 4.0 / 9.0);
+	quality->addItem(QStringLiteral("Personalizada"));
+	auto scaled = [](const QSize &b, double k) {
+		auto even = [](double v) { return std::max(2, int(std::lround(v / 2.0)) * 2); };
+		return QSize(even(b.width() * k), even(b.height() * k));
+	};
+	auto syncQuality = [this, quality, scaled] {
+		int bw = 0, bh = 0, ow = 0, oh = 0;
+		int idx = quality->count() - 1;
+		if (parseRes(m_base->currentText(), &bw, &bh) && parseRes(m_output->currentText(), &ow, &oh)) {
+			for (int i = 0; i < quality->count() - 1; ++i) {
+				const QSize o = scaled(QSize(bw, bh), quality->itemData(i).toDouble());
+				if (std::abs(o.width() - ow) <= 2 && std::abs(o.height() - oh) <= 2)
+					idx = i;
+			}
+		}
+		quality->blockSignals(true);
+		quality->setCurrentIndex(idx);
+		quality->blockSignals(false);
+	};
+	auto applyQuality = [this, quality, scaled] {
+		const QVariant k = quality->currentData();
+		int bw = 0, bh = 0;
+		if (!k.isValid() || !parseRes(m_base->currentText(), &bw, &bh))
+			return; // "Personalizada": keep what is typed
+		const QSize o = scaled(QSize(bw, bh), k.toDouble());
+		m_output->setCurrentText(QStringLiteral("%1x%2").arg(o.width()).arg(o.height()));
+	};
+	syncQuality();
+	connect(quality, &QComboBox::activated, this, applyQuality);
+	connect(format, &QComboBox::activated, this, [this, format, quality, applyQuality](int i) {
 		const QList<QVariant> d = format->itemData(i).toList();
 		if (d.size() != 2)
 			return;
-		const QSize b = d[0].toSize(), o = d[1].toSize();
+		const QSize b = d[0].toSize();
+		int level = quality->currentIndex(); // keep the same level in the new format
+		if (!quality->currentData().isValid())
+			level = 1; // custom output: back to the balanced default
 		m_base->setCurrentText(QStringLiteral("%1x%2").arg(b.width()).arg(b.height()));
-		m_output->setCurrentText(QStringLiteral("%1x%2").arg(o.width()).arg(o.height()));
+		quality->setCurrentIndex(level);
+		applyQuality();
 	});
 	connect(m_base, &QComboBox::currentTextChanged, this, syncFormat);
+	connect(m_base, &QComboBox::currentTextChanged, this, syncQuality);
+	connect(m_output, &QComboBox::currentTextChanged, this, syncQuality);
 	f->addRow(QStringLiteral("Formato da produção"), format);
+	f->addRow(QStringLiteral("Qualidade da saída (live e gravação)"), quality);
 	m_fps = new QComboBox;
 	const QList<QPair<QString, QPair<int, int>>> rates = {{"24", {24, 1}},        {"25", {25, 1}},
 							      {"29.97", {30000, 1001}}, {"30", {30, 1}},
@@ -177,10 +219,12 @@ QWidget *SettingsDialog::buildVideo()
 	}
 	f->addRow(QStringLiteral("Resolução da composição (canvas)"), m_base);
 	f->addRow(QStringLiteral("Resolução de saída (gravação/transmissão)"), m_output);
+	m_output->setToolTip(QStringLiteral("Preenchida pela “Qualidade da saída”; digite aqui só para um valor fora da lista."));
 	f->addRow(QStringLiteral("Quadros por segundo"), m_fps);
 	m_videoNote = hint(QStringLiteral(
-		"Equipamento de referência (Core i5-10210U, Intel UHD): recomendado canvas 1920x1080 com saída 1280x720 a 30 fps, "
-		"codificação por Quick Sync. Saída 1080p60 em CPU (x264) tende a sobrecarregar esse hardware. "
+		"Qualidade Máxima (1080p) pede bitrate de 6000 kb/s na transmissão e upload suficiente para todos os destinos; "
+		"Equilibrada (720p) funciona bem com 4500 kb/s. Equipamento de referência (Core i5-10210U, Intel UHD): "
+		"1080p a 30 fps com Quick Sync; 1080p60 ou codificação por CPU (x264) tende a sobrecarregar esse hardware. "
 		"A alteração só é permitida com gravação e transmissão encerradas."));
 	f->addRow(m_videoNote);
 	f->addRow(hint(QStringLiteral(
