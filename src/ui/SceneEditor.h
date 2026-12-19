@@ -10,6 +10,8 @@
 #include <QImage>
 
 class QCheckBox;
+class QPushButton;
+class QSpinBox;
 class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
@@ -84,6 +86,8 @@ private:
 	SceneCanvas *m_canvas;
 	QDoubleSpinBox *m_x, *m_y, *m_w, *m_h;
 	QCheckBox *m_fill, *m_visible;
+	QSpinBox *m_border;
+	QPushButton *m_borderColor;
 	QLabel *m_onAir;
 	QTimer *m_pushTimer;
 	bool m_loading = false;

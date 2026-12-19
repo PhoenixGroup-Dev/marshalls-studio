@@ -41,7 +41,10 @@ const EnumName<MonitorMode> kMonitor[] = {
 const EnumName<MediaEndAction> kEnd[] = {
 	{MediaEndAction::Hold, "hold"}, {MediaEndAction::Black, "black"}, {MediaEndAction::ReturnPrevious, "return_previous"}};
 const EnumName<GraphicStyle> kStyle[] = {
-	{GraphicStyle::LowerThird, "lower_third"}, {GraphicStyle::Band, "band"}, {GraphicStyle::Title, "title"}};
+	{GraphicStyle::LowerThird, "lower_third"}, {GraphicStyle::Band, "band"}, {GraphicStyle::Title, "title"},
+	{GraphicStyle::News, "news"}, {GraphicStyle::Tag, "tag"}, {GraphicStyle::Modern, "modern"},
+	{GraphicStyle::FullBand, "full_band"}, {GraphicStyle::Breaking, "breaking"}, {GraphicStyle::Ticker, "ticker"},
+	{GraphicStyle::Clock, "clock"}};
 const EnumName<GraphicPosition> kPos[] = {
 	{GraphicPosition::BottomLeft, "bottom_left"}, {GraphicPosition::BottomCenter, "bottom_center"},
 	{GraphicPosition::BottomRight, "bottom_right"}, {GraphicPosition::TopLeft, "top_left"},
@@ -338,11 +341,16 @@ SourceConfig SourceConfig::fromJson(const QJsonObject &o)
 
 QJsonObject SceneItemConfig::toJson() const
 {
-	return QJsonObject{{"source", sourceUid},
-			   {"rect", rectToJson(rect)},
-			   {"visible", visible},
-			   {"fill", fill},
-			   {"crop", QJsonObject{{"l", cropLeft}, {"t", cropTop}, {"r", cropRight}, {"b", cropBottom}}}};
+	QJsonObject o{{"source", sourceUid},
+		      {"rect", rectToJson(rect)},
+		      {"visible", visible},
+		      {"fill", fill},
+		      {"crop", QJsonObject{{"l", cropLeft}, {"t", cropTop}, {"r", cropRight}, {"b", cropBottom}}}};
+	if (borderPx > 0) {
+		o.insert("border", borderPx);
+		o.insert("border_color", colorToString(borderColor));
+	}
+	return o;
 }
 
 SceneItemConfig SceneItemConfig::fromJson(const QJsonObject &o)
@@ -357,6 +365,8 @@ SceneItemConfig SceneItemConfig::fromJson(const QJsonObject &o)
 	i.cropTop = clampInt(c, "t", 0, 0, 16384);
 	i.cropRight = clampInt(c, "r", 0, 0, 16384);
 	i.cropBottom = clampInt(c, "b", 0, 0, 16384);
+	i.borderPx = clampInt(o, "border", 0, 0, 60);
+	i.borderColor = colorFromJson(o.value("border_color"), i.borderColor);
 	return i;
 }
 
@@ -398,7 +408,10 @@ QJsonObject LowerThirdConfig::toJson() const
 			   {"anim_ms", animMs},
 			   {"hold_s", holdSeconds},
 			   {"scale", scale},
-			   {"order", order}};
+			   {"order", order},
+			   {"ticker_text", tickerText},
+			   {"ticker_speed", tickerSpeed},
+			   {"clock_seconds", clockSeconds}};
 }
 
 LowerThirdConfig LowerThirdConfig::fromJson(const QJsonObject &o)
@@ -426,6 +439,9 @@ LowerThirdConfig LowerThirdConfig::fromJson(const QJsonObject &o)
 	l.holdSeconds = clampD(o, "hold_s", 0.0, 0.0, 3600.0);
 	l.scale = clampD(o, "scale", 1.0, 0.4, 2.5);
 	l.order = clampInt(o, "order", 0, 0, 100000);
+	l.tickerText = getStr(o, "ticker_text");
+	l.tickerSpeed = clampD(o, "ticker_speed", 1.0, 0.2, 4.0);
+	l.clockSeconds = o.value("clock_seconds").toBool(false);
 	return l;
 }
 

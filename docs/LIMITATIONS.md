@@ -22,6 +22,7 @@ Classificação honesta do estado atual. "Validado" significa executado e medido
 | Plataformas de transmissão | Até 4 destinos simultâneos (codificador compartilhado), presets YouTube/Twitch/Facebook/Instagram/personalizado; RTMP validado contra servidor local (1 e 3 destinos) | RTMPS e plataformas reais não testados; SRT/WHIP não expostos; bitrate diferente por destino não suportado (um único encoder) |
 | Formatos | 16:9, 9:16, 1:1, 4:5 por perfil | Saída horizontal e vertical **ao mesmo tempo** não é possível com libobs 30.2 (canvas único); exigiria atualizar para libobs com múltiplos canvases |
 | Atraso de áudio por entrada alterado ao vivo | Aplicado; medido 159–200 ms para 200 ms | Ao mudar com o áudio correndo pode ficar até ~40 ms abaixo do alvo; reaplicar ou ajustar antes do programa |
+| Pacote de TV (gráficos e enquadramentos) | 10 estilos, letreiro rolante, relógio + AO VIVO, 10 enquadramentos com moldura (16:9 e 9:16), validados na saída real | Moldura retangular (sem cantos arredondados/sombra); com "Preencher" desligado ela contorna a caixa da camada, não a imagem; a pré-visualização do editor mostra o letreiro parado; o relógio usa a hora do computador; fluidez do letreiro em GPU Intel UHD a confirmar no Windows |
 | Recuperação após falha | Sentinela + aviso; MKV interrompido reproduzível (validado) | Não há remux automático de MKV interrompido para MP4 |
 
 ## Não implementado

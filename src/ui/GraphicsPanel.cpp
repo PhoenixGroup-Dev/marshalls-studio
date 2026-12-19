@@ -164,9 +164,16 @@ void GraphicsPanel::doRebuild()
 	for (auto *l : lts) {
 		const QString title = l->name.isEmpty() ? l->templateName : l->name;
 		QStringList sub;
-		for (const QString &s : {l->role, l->company})
-			if (!s.isEmpty())
-				sub << s;
+		if (l->style == GraphicStyle::Ticker) {
+			const QString first = l->tickerText.section(QLatin1Char('\n'), 0, 0).trimmed();
+			sub << QStringLiteral("Letreiro") << (first.isEmpty() ? l->name : first);
+		} else if (l->style == GraphicStyle::Clock) {
+			sub << QStringLiteral("Relógio");
+		} else {
+			for (const QString &s : {l->role, l->company})
+				if (!s.isEmpty())
+					sub << s;
+		}
 		if (sub.isEmpty() && !l->templateName.isEmpty())
 			sub << l->templateName;
 		QString when = l->holdSeconds > 0 ? QStringLiteral(" · %1 s").arg(l->holdSeconds) : QString();

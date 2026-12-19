@@ -11,6 +11,8 @@ class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QFontComboBox;
+class QFormLayout;
+class QPlainTextEdit;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -49,8 +51,13 @@ protected:
 private:
 	LowerThirdConfig current() const;
 	void updatePreview();
+	void updateRows();
 	Studio *m_studio;
 	LowerThirdConfig m_cfg;
+	QFormLayout *m_form = nullptr;
+	QPlainTextEdit *m_ticker = nullptr;
+	QComboBox *m_tickerSpeed = nullptr;
+	QCheckBox *m_clockSeconds = nullptr;
 	bool m_isNew;
 	QLineEdit *m_template, *m_name, *m_role, *m_company, *m_secondary, *m_logo;
 	QComboBox *m_style, *m_position, *m_animIn, *m_animOut;

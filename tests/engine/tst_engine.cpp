@@ -18,6 +18,7 @@
 #include <QApplication>
 #include <QWidget>
 #include <QImage>
+#include <QPainter>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -279,7 +280,10 @@ private slots:
 	void t07_compositionKeepsSources();
 	void t07a_liveEditingDoesNotFreeze();
 	void t07b_verticalWithBackground();
+	void t07c_tvFramingWithBorders();
 	void t08_lowerThirdOnProgram();
+	void t08a_tvGraphicStyles();
+	void t08b_tickerScrollsAndClockTicks();
 	void t09_overlayOnProgram();
 	void t10_twoMicrophonesIndependent();
 	void t11_recordingSurvivesSwitches();
@@ -638,6 +642,49 @@ void TstEngine::t07b_verticalWithBackground()
 	QCOMPARE(studio->profile().video.baseWidth, landscape.baseWidth);
 }
 
+// TV framing: background + framed windows; the frame colour and width change live.
+void TstEngine::t07c_tvFramingWithBorders()
+{
+	const QSize canvas(studio->profile().video.baseWidth, studio->profile().video.baseHeight);
+	SceneConfig sc;
+	sc.name = "TV entrevista";
+	const auto rects = layoutRects("tv_interview", 3);
+	sc.items = {SceneItemConfig{image, rects[0], true, true}, SceneItemConfig{red, rects[1], true, true},
+		    SceneItemConfig{green, rects[2], true, true}};
+	for (int i = 0; i < 3; ++i) {
+		sc.items[i].borderPx = layoutBorder("tv_interview", i) * 2; // 12 px on 1080 → visible in the thumbnail
+		sc.items[i].borderColor = QColor(255, 220, 0);
+	}
+	const QString uid = studio->addScene(sc);
+	QVERIFY(studio->takeContent(ContentRef::scene(uid), TakeMode::Cut).accepted);
+	const double b = 12.0 * std::min(canvas.width(), canvas.height()) / 1080.0;
+	// Point in the middle of the frame, just left of the first window.
+	const double fx = (rects[1].x() * canvas.width() - b / 2) / canvas.width();
+	const double fy = rects[1].center().y();
+	QVERIFY(waitProgramColor(rects[1].center().x(), fy, QColor(224, 32, 32)));
+	QVERIFY(waitProgramColor(rects[2].center().x(), fy, QColor(32, 192, 32)));
+	QVERIFY(waitProgramColor(0.5, 0.92, QColor(0, 160, 160))); // lower part shows the background
+	QVERIFY(waitProgramColor(fx, fy, QColor(255, 220, 0), 45));
+	// Recolour live (same layers: updated in place).
+	for (auto &it : sc.items)
+		it.borderColor = QColor(30, 60, 230);
+	sc.uid = uid;
+	QElapsedTimer t;
+	t.start();
+	studio->updateScene(sc);
+	QVERIFY(t.elapsed() < 500);
+	QVERIFY(waitProgramColor(fx, fy, QColor(30, 60, 230), 45));
+	// Removing the frame shows the background again.
+	for (auto &it : sc.items)
+		it.borderPx = 0;
+	studio->updateScene(sc);
+	QVERIFY(waitProgramColor(fx, fy, QColor(0, 160, 160)));
+	QVERIFY(waitProgramColor(rects[1].center().x(), fy, QColor(224, 32, 32)));
+	studio->select(ContentRef::source(red));
+	QVERIFY(studio->take(TakeMode::Cut).accepted);
+	studio->removeScene(uid);
+}
+
 void TstEngine::t08_lowerThirdOnProgram()
 {
 	LowerThirdConfig c;
@@ -671,6 +718,171 @@ void TstEngine::t08_lowerThirdOnProgram()
 	studio->toggleLowerThird(lt);
 	QVERIFY(waitProgramColor(fx, fy, c.accent, 40));
 	QVERIFY(QTest::qWaitFor([&] { return engine().lowerThirdPhase(lt) == GraphicPhase::Hidden; }, 3500));
+}
+
+// Every TV style renders inside the canvas in 16:9 and 9:16 and uses its colours.
+void TstEngine::t08a_tvGraphicStyles()
+{
+	const QList<GraphicStyle> styles = {GraphicStyle::LowerThird, GraphicStyle::News,     GraphicStyle::Tag,
+					    GraphicStyle::Modern,     GraphicStyle::Band,     GraphicStyle::FullBand,
+					    GraphicStyle::Breaking,   GraphicStyle::Title,    GraphicStyle::Ticker,
+					    GraphicStyle::Clock};
+	const QString dump = qEnvironmentVariable("MS_GRAPHICS_DUMP");
+	for (const QSize canvas : {QSize(1920, 1080), QSize(1080, 1920)}) {
+		for (const GraphicStyle st : styles) {
+			LowerThirdConfig c;
+			c.style = st;
+			c.name = "Ana Souza";
+			c.role = "Diretora de Produção";
+			c.company = "Marshalls";
+			c.secondary = st == GraphicStyle::Ticker ? "AGORA" : "ENTREVISTA";
+			c.tickerText = "Primeira notícia do dia\nSegunda manchete";
+			c.accent = QColor(230, 40, 40);
+			c.plate = QColor(20, 24, 30, 235);
+			if (st == GraphicStyle::Clock)
+				c.position = GraphicPosition::TopRight;
+			const RenderedGraphic g = LowerThirdRenderer::render(c, canvas);
+			const QString what = QString("style %1 canvas %2x%3").arg(int(st)).arg(canvas.width()).arg(canvas.height());
+			QVERIFY2(!g.image.isNull(), qPrintable(what));
+			QVERIFY2(QRect(QPoint(0, 0), canvas).contains(g.placement), qPrintable(what));
+			QCOMPARE(g.placement.size(), g.image.size());
+			QVERIFY2(g.placement.height() >= canvas.height() / 40, qPrintable(what));
+			if (st != GraphicStyle::Modern) { // plate-less style: accent only in the thin rule
+				int accentPx = 0;
+				for (int y = 0; y < g.image.height(); y += 2)
+					for (int x = 0; x < g.image.width(); x += 2)
+						accentPx += near(g.image.pixelColor(x, y), c.accent, 30) ? 1 : 0;
+				QVERIFY2(accentPx > 20, qPrintable(what));
+			}
+			if (st == GraphicStyle::FullBand || st == GraphicStyle::Ticker)
+				QCOMPARE(g.placement.width(), canvas.width());
+			if (st == GraphicStyle::Ticker) {
+				QVERIFY(!g.scroll.isNull());
+				QVERIFY(g.scrollSpeed > 0);
+				QVERIFY(QRect(QPoint(0, 0), g.image.size()).contains(g.scrollArea));
+			}
+			if (!dump.isEmpty()) {
+				QImage frame(canvas, QImage::Format_ARGB32_Premultiplied);
+				frame.fill(QColor(70, 90, 110));
+				QPainter p(&frame);
+				p.drawImage(g.placement.topLeft(), g.image);
+				if (!g.scroll.isNull())
+					p.drawImage(g.placement.topLeft() + g.scrollArea.topLeft(), g.scroll,
+						    QRect(0, 0, std::min(g.scroll.width(), g.scrollArea.width()), g.scroll.height()));
+				p.end();
+				frame.save(QString("%1/style%2_%3x%4.png").arg(dump).arg(int(st)).arg(canvas.width()).arg(canvas.height()));
+			}
+		}
+	}
+	LowerThirdConfig c;
+	c.style = GraphicStyle::Clock;
+	QVERIFY(QRegularExpression("^\\d\\d:\\d\\d$").match(LowerThirdRenderer::clockText(c)).hasMatch());
+	c.clockSeconds = true;
+	QVERIFY(QRegularExpression("^\\d\\d:\\d\\d:\\d\\d$").match(LowerThirdRenderer::clockText(c)).hasMatch());
+	// New fields survive the profile round trip.
+	c.tickerText = "a\nb";
+	c.tickerSpeed = 1.6;
+	const LowerThirdConfig back = LowerThirdConfig::fromJson(c.toJson());
+	QCOMPARE(back.style, GraphicStyle::Clock);
+	QCOMPARE(back.tickerText, c.tickerText);
+	QCOMPARE(back.tickerSpeed, 1.6);
+	QVERIFY(back.clockSeconds);
+}
+
+// On program, the ticker text moves continuously and the clock updates itself.
+void TstEngine::t08b_tickerScrollsAndClockTicks()
+{
+	studio->select(ContentRef::source(green));
+	(void)studio->take(TakeMode::Cut); // refused when green is already on program
+	const QSize canvas(studio->profile().video.baseWidth, studio->profile().video.baseHeight);
+	LowerThirdConfig t;
+	t.templateName = "Letreiro";
+	t.style = GraphicStyle::Ticker;
+	t.name = "Letreiro";
+	t.secondary = "AGORA";
+	t.tickerText = "MARSHALLS STUDIO AO VIVO\nSEGUNDA NOTICIA COM TEXTO LONGO";
+	t.plate = QColor(10, 10, 10);
+	t.text = QColor(255, 255, 255);
+	t.animIn = t.animOut = GraphicAnimation::Cut;
+	t.tickerSpeed = 1.6;
+	const QString tk = studio->addLowerThird(t);
+	const RenderedGraphic g = LowerThirdRenderer::render(t, canvas);
+	studio->toggleLowerThird(tk);
+	const double fy = (g.placement.y() + g.placement.height() / 2.0) / canvas.height();
+	QVERIFY(waitProgramColor(0.98, (g.placement.y() + 2.0) / canvas.height(), t.plate, 40));
+	// Brightness profile along the text line inside the scroll area.
+	auto profile = [&] {
+		const QImage img = programImage(2);
+		QVector<int> v;
+		const int y = int(fy * img.height());
+		const int x0 = int(double(g.placement.x() + g.scrollArea.x()) / canvas.width() * img.width()) + 2;
+		for (int x = x0; x < img.width() - 2; ++x) {
+			int sum = 0;
+			for (int dy = -2; dy <= 2; ++dy)
+				sum += qGray(img.pixel(x, std::clamp(y + dy, 0, img.height() - 1)));
+			v.append(sum);
+		}
+		return v;
+	};
+	auto bestShift = [](const QVector<int> &a, const QVector<int> &b) {
+		// b is a shifted left by s pixels: b[x] == a[x + s].
+		int best = 0;
+		double bestErr = 1e18;
+		for (int s = 0; s < a.size() / 2; ++s) {
+			double err = 0;
+			int n = 0;
+			for (int x = 0; x + s < a.size() && x < b.size(); ++x, ++n)
+				err += std::abs(a[x + s] - b[x]);
+			err /= std::max(1, n);
+			if (err < bestErr) {
+				bestErr = err;
+				best = s;
+			}
+		}
+		return best;
+	};
+	const QVector<int> p1 = profile();
+	QTest::qWait(400);
+	const QVector<int> p2 = profile();
+	int ink = 0;
+	for (int v : p1)
+		ink += v > 5 * 128 ? 1 : 0;
+	qInfo() << "ticker ink columns" << ink << "of" << p1.size();
+	QVERIFY(ink > 10);
+	QVERIFY(p1 != p2);
+	const int shift = bestShift(p1, p2);
+	qInfo() << "ticker moved" << shift << "thumbnail px in ~400 ms";
+	QVERIFY(shift > 0);
+	studio->toggleLowerThird(tk);
+	QVERIFY(QTest::qWaitFor([&] { return engine().lowerThirdPhase(tk) == GraphicPhase::Hidden; }, 2000));
+	studio->removeLowerThird(tk);
+
+	// Clock with seconds: its pixels change at least once within ~2.5 s.
+	LowerThirdConfig c;
+	c.templateName = "Relógio";
+	c.style = GraphicStyle::Clock;
+	c.name = "AO VIVO";
+	c.clockSeconds = true;
+	c.position = GraphicPosition::TopRight;
+	c.animIn = c.animOut = GraphicAnimation::Cut;
+	c.scale = 2.0;
+	const QString ck = studio->addLowerThird(c);
+	const RenderedGraphic cg = LowerThirdRenderer::render(c, canvas);
+	studio->toggleLowerThird(ck);
+	QVERIFY(waitProgramColor((cg.placement.x() + cg.placement.width() * 0.05) / double(canvas.width()),
+				 (cg.placement.y() + 3.0) / canvas.height(), c.accent, 40));
+	auto clockCrop = [&] {
+		const QImage img = programImage(2);
+		const double sx = double(img.width()) / canvas.width(), sy = double(img.height()) / canvas.height();
+		return img.copy(QRect(int(cg.placement.x() * sx), int(cg.placement.y() * sy), int(cg.placement.width() * sx),
+				      int(cg.placement.height() * sy)));
+	};
+	const QImage first = clockCrop();
+	const bool changed = QTest::qWaitFor([&] { return clockCrop() != first; }, 2600);
+	QVERIFY2(changed, "clock graphic must update by itself every second");
+	studio->toggleLowerThird(ck);
+	QVERIFY(QTest::qWaitFor([&] { return engine().lowerThirdPhase(ck) == GraphicPhase::Hidden; }, 2000));
+	studio->removeLowerThird(ck);
 }
 
 void TstEngine::t09_overlayOnProgram()

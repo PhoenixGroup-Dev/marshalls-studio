@@ -6,6 +6,7 @@
 #include "Theme.h"
 
 #include <algorithm>
+#include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -19,6 +20,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QVBoxLayout>
@@ -64,8 +66,15 @@ LowerThirdDialog::LowerThirdDialog(Studio *studio, const QString &uid, QWidget *
 	m_template->setPlaceholderText(QStringLiteral("ex.: Convidado 1"));
 	form->addRow(QStringLiteral("Nome na biblioteca"), m_template);
 	m_style = enumCombo<GraphicStyle>({{GraphicStyle::LowerThird, QStringLiteral("Lower third (nome + cargo)")},
+					   {GraphicStyle::News, QStringLiteral("Telejornal (nome em destaque + cargo)")},
+					   {GraphicStyle::Tag, QStringLiteral("Selo + barra (etiqueta acima do nome)")},
+					   {GraphicStyle::Modern, QStringLiteral("Moderno (sem fundo, sublinhado)")},
 					   {GraphicStyle::Band, QStringLiteral("Tarja (faixa inferior)")},
-					   {GraphicStyle::Title, QStringLiteral("Título / chamada")}},
+					   {GraphicStyle::FullBand, QStringLiteral("Faixa de ponta a ponta")},
+					   {GraphicStyle::Breaking, QStringLiteral("Plantão / urgente")},
+					   {GraphicStyle::Title, QStringLiteral("Título / chamada")},
+					   {GraphicStyle::Ticker, QStringLiteral("Letreiro rolante")},
+					   {GraphicStyle::Clock, QStringLiteral("Relógio + selo AO VIVO")}},
 					  m_cfg.style);
 	form->addRow(QStringLiteral("Estilo"), m_style);
 	m_name = new QLineEdit(m_cfg.name);
@@ -77,6 +86,27 @@ LowerThirdDialog::LowerThirdDialog(Studio *studio, const QString &uid, QWidget *
 	m_secondary = new QLineEdit(m_cfg.secondary);
 	m_secondary->setPlaceholderText(QStringLiteral("ex.: @perfil, tema do episódio, AO VIVO"));
 	form->addRow(QStringLiteral("Texto secundário"), m_secondary);
+	m_ticker = new QPlainTextEdit(m_cfg.tickerText);
+	m_ticker->setPlaceholderText(QStringLiteral("Uma notícia por linha. Ex.:\nSiga a gente no Instagram @perfil\nPróximo bloco: entrevista com…"));
+	m_ticker->setFixedHeight(88);
+	form->addRow(QStringLiteral("Textos do letreiro"), m_ticker);
+	m_tickerSpeed = new QComboBox;
+	m_tickerSpeed->addItem(QStringLiteral("Lenta"), 0.6);
+	m_tickerSpeed->addItem(QStringLiteral("Normal"), 1.0);
+	m_tickerSpeed->addItem(QStringLiteral("Rápida"), 1.6);
+	{
+		int best = 1;
+		for (int i = 0; i < m_tickerSpeed->count(); ++i)
+			if (std::abs(m_tickerSpeed->itemData(i).toDouble() - m_cfg.tickerSpeed) <
+			    std::abs(m_tickerSpeed->itemData(best).toDouble() - m_cfg.tickerSpeed))
+				best = i;
+		m_tickerSpeed->setCurrentIndex(best);
+	}
+	form->addRow(QStringLiteral("Velocidade"), m_tickerSpeed);
+	m_clockSeconds = new QCheckBox(QStringLiteral("Mostrar segundos"));
+	m_clockSeconds->setChecked(m_cfg.clockSeconds);
+	form->addRow(QStringLiteral("Relógio"), m_clockSeconds);
+	m_form = form;
 	auto *logoRow = new QHBoxLayout;
 	m_logo = new QLineEdit(m_cfg.logoPath);
 	auto *browse = new QPushButton(QStringLiteral("…"));
@@ -186,7 +216,55 @@ LowerThirdDialog::LowerThirdDialog(Studio *studio, const QString &uid, QWidget *
 	for (auto *c : findChildren<QComboBox *>())
 		connect(c, &QComboBox::currentIndexChanged, this, &LowerThirdDialog::updatePreview);
 	connect(m_scale, &QDoubleSpinBox::valueChanged, this, &LowerThirdDialog::updatePreview);
+	connect(m_ticker, &QPlainTextEdit::textChanged, this, &LowerThirdDialog::updatePreview);
+	connect(m_clockSeconds, &QCheckBox::toggled, this, &LowerThirdDialog::updatePreview);
+	connect(m_style, &QComboBox::currentIndexChanged, this, [this] {
+		const auto st = GraphicStyle(m_style->currentData().toInt());
+		const auto pos = GraphicPosition(m_position->currentData().toInt());
+		// A corner bug belongs at the top; a ticker at the bottom.
+		if (st == GraphicStyle::Clock && pos != GraphicPosition::TopLeft && pos != GraphicPosition::TopRight)
+			m_position->setCurrentIndex(m_position->findData(int(GraphicPosition::TopRight)));
+		updateRows();
+	});
+	updateRows();
 	updatePreview();
+}
+
+void LowerThirdDialog::updateRows()
+{
+	const auto st = GraphicStyle(m_style->currentData().toInt());
+	const bool ticker = st == GraphicStyle::Ticker, clock = st == GraphicStyle::Clock;
+	auto label = [this](QWidget *w, const QString &t) {
+		if (auto *l = qobject_cast<QLabel *>(m_form->labelForField(w)))
+			l->setText(t);
+	};
+	m_form->setRowVisible(m_role, !ticker && !clock);
+	m_form->setRowVisible(m_company, !ticker && !clock);
+	m_form->setRowVisible(m_secondary, !clock);
+	m_form->setRowVisible(m_ticker, ticker);
+	m_form->setRowVisible(m_tickerSpeed, ticker);
+	m_form->setRowVisible(m_clockSeconds, clock);
+	label(m_name, clock ? QStringLiteral("Selo") : ticker ? QStringLiteral("Texto (se a lista estiver vazia)")
+							       : QStringLiteral("Nome / título"));
+	m_name->setPlaceholderText(clock ? QStringLiteral("AO VIVO") : QString());
+	switch (st) {
+	case GraphicStyle::Ticker:
+		label(m_secondary, QStringLiteral("Rótulo à esquerda"));
+		m_secondary->setPlaceholderText(QStringLiteral("ex.: NOTÍCIAS, AGORA, ÚLTIMAS"));
+		break;
+	case GraphicStyle::Breaking:
+		label(m_secondary, QStringLiteral("Selo"));
+		m_secondary->setPlaceholderText(QStringLiteral("URGENTE (padrão), PLANTÃO, AO VIVO"));
+		break;
+	case GraphicStyle::Tag:
+	case GraphicStyle::FullBand:
+		label(m_secondary, QStringLiteral("Etiqueta"));
+		m_secondary->setPlaceholderText(QStringLiteral("ex.: ENTREVISTA, CONVIDADO, AO VIVO"));
+		break;
+	default:
+		label(m_secondary, QStringLiteral("Texto secundário"));
+		m_secondary->setPlaceholderText(QStringLiteral("ex.: @perfil, tema do episódio, AO VIVO"));
+	}
 }
 
 LowerThirdConfig LowerThirdDialog::current() const
@@ -198,6 +276,9 @@ LowerThirdConfig LowerThirdDialog::current() const
 	c.role = m_role->text();
 	c.company = m_company->text();
 	c.secondary = m_secondary->text();
+	c.tickerText = m_ticker->toPlainText();
+	c.tickerSpeed = m_tickerSpeed->currentData().toDouble();
+	c.clockSeconds = m_clockSeconds->isChecked();
 	c.logoPath = m_logo->text().trimmed();
 	c.fontFamily = m_font->currentFont().family();
 	c.accent = m_accentC;
@@ -229,6 +310,9 @@ void LowerThirdDialog::updatePreview()
 	p.drawRect(QRectF(canvas.width() * 0.05, canvas.height() * 0.05, canvas.width() * 0.9, canvas.height() * 0.9));
 	if (!g.image.isNull())
 		p.drawImage(g.placement.topLeft(), g.image);
+	if (!g.scroll.isNull()) // ticker: the start of the text (it scrolls on air)
+		p.drawImage(g.placement.topLeft() + g.scrollArea.topLeft(), g.scroll,
+			    QRect(0, 0, std::min(g.scroll.width(), g.scrollArea.width()), g.scroll.height()));
 	p.end();
 	m_preview->setImage(frame);
 }
@@ -248,8 +332,14 @@ void ImagePreview::paintEvent(QPaintEvent *)
 void LowerThirdDialog::accept()
 {
 	LowerThirdConfig c = current();
+	if (c.style == GraphicStyle::Clock && c.name.trimmed().isEmpty())
+		c.name = QStringLiteral("AO VIVO");
+	if (c.style == GraphicStyle::Ticker && c.name.trimmed().isEmpty() && !c.tickerText.trimmed().isEmpty())
+		c.name = QStringLiteral("Letreiro");
 	if (c.name.trimmed().isEmpty()) {
-		QMessageBox::warning(this, windowTitle(), QStringLiteral("Informe o nome ou título."));
+		QMessageBox::warning(this, windowTitle(),
+				     c.style == GraphicStyle::Ticker ? QStringLiteral("Escreva ao menos um texto para o letreiro.")
+								     : QStringLiteral("Informe o nome ou título."));
 		return;
 	}
 	if (c.templateName.isEmpty())

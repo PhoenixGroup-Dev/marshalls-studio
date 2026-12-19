@@ -245,6 +245,7 @@ struct Engine::Src {
 };
 
 struct Engine::Graphic {
+	QString clockShown; // time text currently rendered (clock style)
 	LowerThirdConfig cfg;
 	GraphicController controller;
 	obs_source_t *source = nullptr;
@@ -353,6 +354,18 @@ bool Engine::initialize(const EngineInit &init, QString *error)
 	m_healthTimer = new QTimer(this);
 	connect(m_healthTimer, &QTimer::timeout, this, &Engine::pollHealth);
 	m_healthTimer->start(500);
+
+	// Clock graphics: re-render when the displayed time changes.
+	m_clockTimer = new QTimer(this);
+	connect(m_clockTimer, &QTimer::timeout, this, [this] {
+		for (auto &g : m_graphics) {
+			if (g->cfg.style != GraphicStyle::Clock)
+				continue;
+			if (LowerThirdRenderer::clockText(g->cfg) != g->clockShown)
+				updateLowerThirdRender(*g);
+		}
+	});
+	m_clockTimer->start(250);
 
 	qRegisterMetaType<QHash<int, QVector<DeviceInfo>>>("QHash<int,QVector<DeviceInfo>>");
 	g_watcherThread = new QThread;
@@ -1494,27 +1507,78 @@ static void applyItemLayout(obs_sceneitem_t *item, const SceneItemConfig &it, do
 	obs_sceneitem_set_visible(item, it.visible);
 }
 
+// Border pixels on this canvas for a width given on a 1080-pixel short side.
+static double borderOnCanvas(int borderPx, double W, double H)
+{
+	return borderPx <= 0 ? 0.0 : std::max(1.0, std::round(borderPx * std::min(W, H) / 1080.0));
+}
+
+// The frame is a solid colour layer just under its layer, larger by the border.
+static void applyBorderLayout(obs_sceneitem_t *item, const SceneItemConfig &it, double W, double H)
+{
+	const double b = borderOnCanvas(it.borderPx, W, H);
+	vec2 pos{float(it.rect.x() * W - b), float(it.rect.y() * H - b)};
+	vec2 bounds{float(it.rect.width() * W + 2 * b), float(it.rect.height() * H + 2 * b)};
+	obs_sceneitem_set_alignment(item, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+	obs_sceneitem_set_pos(item, &pos);
+	obs_sceneitem_set_bounds_type(item, OBS_BOUNDS_STRETCH);
+	obs_sceneitem_set_bounds(item, &bounds);
+	obs_sceneitem_set_visible(item, it.visible);
+}
+
+static uint32_t obsColor(const QColor &c)
+{
+	return (uint32_t(c.alpha()) << 24) | (uint32_t(c.blue()) << 16) | (uint32_t(c.green()) << 8) | uint32_t(c.red());
+}
+
 void Engine::buildSceneItems(obs_scene_t *scene, const SceneConfig &cfg)
 {
-	// Sources of the layers, bottom to top, as the composition wants them.
-	std::vector<obs_source_t *> wanted;
-	std::vector<const SceneItemConfig *> wantedCfg;
+	// Sources of the layers, bottom to top, as the composition wants them. A
+	// framed layer is preceded by its frame (a colour source reused by slot, so
+	// moving or recolouring a frame does not rebuild the scene).
+	struct Layer {
+		obs_source_t *src;
+		const SceneItemConfig *cfg;
+		bool border;
+	};
+	std::vector<Layer> wanted;
+	auto &frames = m_borderSources[scene];
+	int frameSlot = 0;
 	for (const auto &it : cfg.items) {
-		if (obs_source_t *src = obsSource(it.sourceUid)) {
-			wanted.push_back(src);
-			wantedCfg.push_back(&it);
+		obs_source_t *src = obsSource(it.sourceUid);
+		if (!src)
+			continue;
+		if (it.borderPx > 0) {
+			if (frameSlot >= frames.size()) {
+				obs_data_t *d = obs_data_create();
+				obs_data_set_int(d, "width", 16);
+				obs_data_set_int(d, "height", 16);
+				obs_data_set_int(d, "color", obsColor(it.borderColor));
+				frames.append(obs_source_create_private(
+					"color_source_v3", QStringLiteral("frame:%1").arg(frameSlot).toUtf8().constData(), d));
+				obs_data_release(d);
+			} else {
+				obs_data_t *d = obs_source_get_settings(frames[frameSlot]);
+				if (uint32_t(obs_data_get_int(d, "color")) != obsColor(it.borderColor)) {
+					obs_data_set_int(d, "color", obsColor(it.borderColor));
+					obs_source_update(frames[frameSlot], d);
+				}
+				obs_data_release(d);
+			}
+			wanted.push_back({frames[frameSlot], &it, true});
+			++frameSlot;
 		}
+		wanted.push_back({src, &it, false});
 	}
 	struct Ctx {
-		const std::vector<obs_source_t *> *wanted;
-		const std::vector<const SceneItemConfig *> *cfg;
+		const std::vector<Layer> *wanted;
 		double W, H;
 		// Removed items keep a reference so that they are destroyed only after
 		// the scene lock is released: destroying an item may enter the graphics
 		// context, and the render thread holds that context while it waits for
 		// this scene's lock (deadlock otherwise).
 		std::vector<obs_sceneitem_t *> removed;
-	} ctx{&wanted, &wantedCfg, double(m_video.baseWidth), double(m_video.baseHeight), {}};
+	} ctx{&wanted, double(m_video.baseWidth), double(m_video.baseHeight), {}};
 	obs_scene_atomic_update(
 		scene,
 		[](void *data, obs_scene_t *sc) {
@@ -1527,14 +1591,20 @@ void Engine::buildSceneItems(obs_scene_t *scene, const SceneConfig &cfg)
 					return true;
 				},
 				&current);
+			auto lay = [](obs_sceneitem_t *item, const Layer &l, double W, double H) {
+				if (l.border)
+					applyBorderLayout(item, *l.cfg, W, H);
+				else
+					applyItemLayout(item, *l.cfg, W, H);
+			};
 			bool same = current.size() == c->wanted->size();
 			for (size_t i = 0; same && i < current.size(); ++i)
-				same = obs_sceneitem_get_source(current[i]) == (*c->wanted)[i];
+				same = obs_sceneitem_get_source(current[i]) == (*c->wanted)[i].src;
 			if (same) {
 				// Same layers in the same order: only move/resize (cheap, and the
 				// sources stay active — no camera restart while dragging).
 				for (size_t i = 0; i < current.size(); ++i)
-					applyItemLayout(current[i], *(*c->cfg)[i], c->W, c->H);
+					lay(current[i], (*c->wanted)[i], c->W, c->H);
 				return;
 			}
 			for (obs_sceneitem_t *item : current) {
@@ -1542,9 +1612,9 @@ void Engine::buildSceneItems(obs_scene_t *scene, const SceneConfig &cfg)
 				c->removed.push_back(item);
 				obs_sceneitem_remove(item);
 			}
-			for (size_t i = 0; i < c->wanted->size(); ++i) {
-				if (obs_sceneitem_t *item = obs_scene_add(sc, (*c->wanted)[i]))
-					applyItemLayout(item, *(*c->cfg)[i], c->W, c->H);
+			for (const Layer &l : *c->wanted) {
+				if (obs_sceneitem_t *item = obs_scene_add(sc, l.src))
+					lay(item, l, c->W, c->H);
 			}
 		},
 		&ctx);
@@ -1601,6 +1671,8 @@ void Engine::removeScene(const QString &uid)
 	m_thumbs->remove(QStringLiteral("scene:") + uid);
 	m_thumbs->remove(QStringLiteral("editor:") + uid);
 	obs_scene_release(scene);
+	for (obs_source_t *f : m_borderSources.take(scene))
+		obs_source_release(f);
 }
 
 obs_source_t *Engine::sceneSource(const QString &uid) const
@@ -1615,6 +1687,8 @@ obs_source_t *Engine::sceneSource(const QString &uid) const
 
 void Engine::updateLowerThirdRender(Graphic &g)
 {
+	if (g.cfg.style == GraphicStyle::Clock)
+		g.clockShown = LowerThirdRenderer::clockText(g.cfg);
 	const RenderedGraphic r = LowerThirdRenderer::render(g.cfg, QSize(m_video.baseWidth, m_video.baseHeight));
 	g.controller.setGraphic(r, g.cfg.animIn, g.cfg.animOut, g.cfg.animMs, g.cfg.holdSeconds);
 }

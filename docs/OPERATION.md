@@ -43,12 +43,31 @@ No Windows 10 2004+ o Marshalls Studio fica oculto das capturas de tela (Configu
 ## Composições
 Editor com render ao vivo, camadas (de baixo para cima), arrastar para mover, puxar o canto para redimensionar (Shift mantém proporção), áreas de segurança, campos numéricos e layouts prontos: tela cheia, lado a lado, três, grade 2×2, apresentador+convidado, tela+câmera (PiP), apresentação+câmera lateral, destaque+duas, e os layouts **com fundo**: fundo + duas câmeras lado a lado, fundo + três, fundo + PiP, empilhado (duas/três câmeras uma sobre a outra — ideal para 9:16) e fundo + duas empilhadas. Nos layouts com fundo a **primeira camada** é o fundo em tela cheia (imagem, vídeo, tela ou outra câmera). O botão **Fundo** leva a camada selecionada para baixo de todas, em tela cheia e preenchendo. "Preencher" corta o excedente em vez de deixar barras. O editor usa a proporção do formato do perfil (16:9, 9:16…).
 
+**Enquadramentos de TV** (aba própria no editor; a lista mostra só os do formato do perfil — 16:9 ou 9:16): entrevista (fundo + 2 câmeras), apresentador + telão (fundo + tela + câmera), debate (fundo + 3 câmeras), videochamada 2×2 (fundo + 4) e tela/câmera com moldura. A camada 1 é o fundo; as janelas ganham **moldura** e deixam a parte de baixo livre para lower thirds e letreiro. Em "Camada selecionada → Moldura" escolha a espessura (px em uma saída 1080p; acompanha a resolução) e a cor de cada camada — também nos layouts comuns. A moldura contorna a caixa da camada: com "Preencher" ligado ela encosta na imagem.
+
 Exemplo — duas câmeras sobre um fundo: Adicionar → Composição → layout "Fundo + duas lado a lado" → camada 1 = imagem/vídeo de fundo, camadas 2 e 3 = câmeras.
 
 ![Editor de composição](img/editor-composicao.png)
 
 ## Gráficos
 Prepare antes do programa uma identificação por participante (nome, cargo, empresa, texto secundário, logotipo, cores, fonte, posição, tamanho, animações de entrada/saída, duração no ar ou "até remover"). A pré-visualização do editor é gerada pelo mesmo renderizador da saída.
+
+Estilos disponíveis:
+
+| Estilo | Uso |
+|---|---|
+| Lower third | Nome + cargo em placa com faixa de destaque |
+| Telejornal | Nome na caixa de destaque, cargo/empresa na placa abaixo |
+| Selo + barra | Etiqueta pequena acima (ex.: ENTREVISTA) + barra com nome e cargo |
+| Moderno | Sem fundo: nome com sombra, sublinhado na cor de destaque |
+| Tarja | Faixa inferior com etiqueta |
+| Faixa de ponta a ponta | Ocupa a largura toda; bloco de destaque com logotipo ou etiqueta |
+| Plantão / urgente | Selo (URGENTE por padrão) + manchete grande |
+| Título / chamada | Título centralizado |
+| Letreiro rolante | Rodapé com rótulo à esquerda (ex.: AGORA) e textos passando continuamente; um texto por linha; velocidade lenta/normal/rápida |
+| Relógio + AO VIVO | Selo com ponto e texto (AO VIVO por padrão) + hora atual (opção de segundos), atualizada sozinha; vai para o canto superior |
+
+Todos funcionam em 16:9 e 9:16 e podem ficar no ar ao mesmo tempo (ex.: identificação + letreiro + relógio). A pré-visualização do letreiro mostra o início do texto; na saída ele corre.
 Durante o programa: EXIBIR/NO AR por item, Alt+1…9 por posição, *Limpar tudo* (Alt+0). Gráficos permanecem no ar através de cortes e transições.
 
 ![Editor de identificação](img/editor-identificacao.png)

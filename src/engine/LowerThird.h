@@ -24,11 +24,18 @@ namespace ms {
 struct RenderedGraphic {
 	QImage image;    // premultiplied RGBA8888, size == placement.size()
 	QRect placement; // position on the canvas, in canvas pixels
+	// Optional scrolling layer (ticker): `scroll` repeats horizontally inside
+	// `scrollArea` (graphic coordinates), moving left at `scrollSpeed` px/s.
+	QImage scroll;
+	QRect scrollArea;
+	double scrollSpeed = 0.0;
 };
 
 class LowerThirdRenderer {
 public:
 	static RenderedGraphic render(const LowerThirdConfig &cfg, QSize canvas);
+	// Text shown by a clock graphic right now (changes every second/minute).
+	static QString clockText(const LowerThirdConfig &cfg);
 	static QString defaultFontFamily();
 };
 
@@ -64,6 +71,11 @@ private:
 	void *m_texture = nullptr; // gs_texture_t*
 	void *m_effect = nullptr;  // gs_effect_t*
 	QRect m_place;
+	void *m_scrollTex = nullptr; // gs_texture_t*
+	QRect m_scrollArea;
+	int m_scrollW = 0, m_scrollH = 0;
+	float m_scrollSpeed = 0.0f;
+	float m_scrollOffset = 0.0f;
 	float m_progress = 0.0f; // 0..1 within In/Out
 	float m_held = 0.0f;
 };

@@ -11,10 +11,10 @@ Ubuntu 24.04 em contêiner, 4 vCPU, 15 GB RAM, **sem GPU** (OpenGL 4.5 por Mesa 
 Tudo o que não pôde ser exercitado aqui está listado em `HARDWARE_TEST_PLAN.md` e `LIMITATIONS.md`.
 
 ## 1. Testes unitários — `tests/core/tst_core.cpp`
-**30 aprovados, 0 reprovados.** Cobrem: ida e volta do modelo JSON; saneamento de valores inválidos; remoção de itens de cena órfãos; persistência que não regrava arquivo idêntico; recuperação de perfil corrompido pelo `.bak` com quarentena; migração v1→v2 com cópia do original; preservação de perfil de versão mais nova; renomear/remover perfil; detecção de dispositivo duplicado; nomes únicos; máquina de estados do programa (corte, transição, rejeição durante transição/FTB, "já está no ar", ciclo do FTB, remoção do que está no ar, voltar ao anterior); atalhos (padrões sem conflito, conflito desativa ambos, combinações proibidas, ida e volta); redação de segredos; rotação de logs e chave ausente do log; armazenamento de segredo; estimativa de disco; validação de transmissão; layouts dentro do canvas; avisos de eco/duplicação; curva do fader monotônica e inversível.
+**32 aprovados, 0 reprovados.** Cobrem: ida e volta do modelo JSON; saneamento de valores inválidos; remoção de itens de cena órfãos; persistência que não regrava arquivo idêntico; recuperação de perfil corrompido pelo `.bak` com quarentena; migração v1→v2 com cópia do original; preservação de perfil de versão mais nova; renomear/remover perfil; detecção de dispositivo duplicado; nomes únicos; máquina de estados do programa (corte, transição, rejeição durante transição/FTB, "já está no ar", ciclo do FTB, remoção do que está no ar, voltar ao anterior); atalhos (padrões sem conflito, conflito desativa ambos, combinações proibidas, ida e volta); redação de segredos; rotação de logs e chave ausente do log; armazenamento de segredo; estimativa de disco; validação de transmissão; layouts dentro do canvas; enquadramentos de TV (5 em 16:9 e 5 em 9:16: janelas com moldura não se sobrepõem, ficam no canvas e deixam a parte de baixo livre); moldura no JSON do perfil; avisos de eco/duplicação; curva do fader monotônica e inversível.
 
 ## 2. Integração com o motor real — `tests/engine/tst_engine.cpp`
-**26 aprovados, 0 reprovados** (execução completa local, incluindo multistream e formato vertical). Cada asserção inspeciona a saída real.
+**29 aprovados, 0 reprovados** (execução completa local, incluindo multistream, formato vertical e pacote de TV). Cada asserção inspeciona a saída real.
 
 | Teste | Requisito | Verificação e resultado medido |
 |---|---|---|
@@ -27,7 +27,10 @@ Tudo o que não pôde ser exercitado aqui está listado em `HARDWARE_TEST_PLAN.m
 | t07 | Composição não destrói fontes | Lado a lado: metade esquerda vermelha, direita verde; miniatura da fonte individual intacta; edição no ar aplicada atomicamente |
 | t07a | Edição ao vivo sem travar | 300 edições de uma composição no ar (camadas com "Preencher", reordenações e movimentos como ao arrastar no editor): a mais lenta levou 15 ms. Com o código anterior o teste **travava sempre** (deadlock entre a trava da cena e o contexto gráfico, confirmado por backtrace) |
 | t07b | Formato vertical 9:16 com fundo | Canvas 720×1280, layout "fundo + duas empilhadas": pixels do fundo, da câmera de cima e da de baixo corretos; lower third dentro do canvas; volta ao 16:9 |
+| t07c | Enquadramento de TV com moldura | Layout "Entrevista": câmeras vermelha/verde nas janelas, fundo visível embaixo, moldura amarela entre fundo e janela; troca da cor para azul aplicada ao vivo sem reconstruir a cena; moldura removida → fundo de novo |
 | t08 | Lower third na saída | Cor de destaque presente na região do gráfico; permanece após corte; sai ao remover; sai sozinho após a duração |
+| t08a | Estilos de TV | Os 10 estilos em 1920×1080 e 1080×1920: dentro do canvas, cor de destaque presente, faixa/letreiro com a largura do canvas, camada de rolagem do letreiro; formato do relógio HH:mm / HH:mm:ss; novos campos no JSON |
+| t08b | Letreiro e relógio na saída | Letreiro: o texto na saída se desloca (18 px da miniatura em ~400 ms, velocidade rápida); relógio com segundos: os pixels do gráfico mudam sozinhos em até 2,6 s |
 | t09 | Logotipo | Aparece e é removido por "Limpar tudo" |
 | t10 | Dois microfones independentes | Mix do programa (Goertzel): 440 Hz = 0,0312 e 880 Hz = 0,0312; **mute A → 440 Hz = 1,9e-16**, 880 Hz intacto; **fader B −20 dB → razão 0,0999997**; cadeia de filtros na ordem ganho→supressão→gate→EQ→compressor→limitador |
 | t11 | Gravar trocando fontes | MKV de 9,3 s gravado com cortes, transição, composição e gráfico; **1 vídeo + 3 áudios** (programa + 2 isolados); decodifica sem erros; volumes −24,1/−27,1/−27,1 dB |

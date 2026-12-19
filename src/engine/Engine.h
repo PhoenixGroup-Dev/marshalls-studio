@@ -207,6 +207,7 @@ private:
 	VideoSettings m_video;
 	QHash<QString, std::shared_ptr<Src>> m_sources;
 	QHash<QString, obs_scene_t *> m_scenes; // owned refs
+	QHash<obs_scene_t *, QVector<obs_source_t *>> m_borderSources; // frame colour sources (owned refs)
 	QHash<QString, SceneConfig> m_sceneConfigs;
 	QHash<QString, std::shared_ptr<Graphic>> m_graphics;
 	QHash<QString, std::shared_ptr<Overlay>> m_overlays;
@@ -223,6 +224,7 @@ private:
 	std::unique_ptr<ThumbnailService> m_thumbs;
 	std::unique_ptr<OutputManager> m_outputs;
 	QTimer *m_healthTimer = nullptr;
+	QTimer *m_clockTimer = nullptr;
 };
 
 } // namespace ms

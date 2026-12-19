@@ -57,11 +57,15 @@ struct LayoutPreset {
 	QString id;
 	QString label;
 	int minItems;
+	enum Orientation { Any, Landscape, Portrait } orientation = Any;
+	bool tv = false; // TV framing: background + framed windows with margins
 };
 const QVector<LayoutPreset> &layoutPresets();
 // Returns normalized rects for `count` items (bottom → top order).
 QVector<QRectF> layoutRects(const QString &presetId, int count);
 bool layoutUsesFill(const QString &presetId);
+// Frame width (px on a 1080 short side) the preset gives to layer `index`.
+int layoutBorder(const QString &presetId, int index);
 
 // ---- Audio safety ----------------------------------------------------------
 // Detects configurations likely to cause echo/feedback or duplicated capture.

@@ -607,6 +607,46 @@ void TstCore::layoutPresetsInsideCanvas()
 	QCOMPARE(stack[1], QRectF(0, 0.5, 1, 0.5));
 	const auto sbs = layoutRects("side_by_side", 2);
 	QVERIFY(!sbs[0].intersects(sbs[1].adjusted(1e-6, 0, 0, 0)));
+
+	// TV framing: framed windows (with a 6 px frame on 1080) do not touch each
+	// other, stay inside the canvas and leave the lower part for graphics.
+	int tvLandscape = 0, tvPortrait = 0;
+	for (const auto &p : layoutPresets()) {
+		if (!p.tv)
+			continue;
+		(p.orientation == LayoutPreset::Portrait ? tvPortrait : tvLandscape)++;
+		const QSizeF canvasPx = p.orientation == LayoutPreset::Portrait ? QSizeF(1080, 1920) : QSizeF(1920, 1080);
+		const auto rects = layoutRects(p.id, p.minItems);
+		QCOMPARE(rects[0], QRectF(0, 0, 1, 1));
+		QCOMPARE(layoutBorder(p.id, 0), 0);
+		QVector<QRectF> framed;
+		for (int i = 1; i < rects.size(); ++i) {
+			QVERIFY(layoutBorder(p.id, i) > 0);
+			const QRectF px(rects[i].x() * canvasPx.width(), rects[i].y() * canvasPx.height(),
+					rects[i].width() * canvasPx.width(), rects[i].height() * canvasPx.height());
+			const QRectF withFrame = px.adjusted(-6, -6, 6, 6);
+			QVERIFY2(QRectF(QPointF(0, 0), canvasPx).contains(withFrame), qPrintable(p.id));
+			for (const QRectF &o : framed)
+				QVERIFY2(!o.intersects(withFrame), qPrintable(p.id));
+			framed.append(withFrame);
+			if (p.id != "tv_pip_frame" && p.id != "tv_v_pip")
+				QVERIFY2(rects[i].bottom() <= 0.80, qPrintable(p.id)); // room for lower thirds
+		}
+		QVERIFY(layoutUsesFill(p.id));
+	}
+	QCOMPARE(tvLandscape, 5);
+	QCOMPARE(tvPortrait, 5);
+	QCOMPARE(layoutBorder("bg_two", 1), 0);
+
+	// Frames survive the profile round trip; no frame keeps the JSON unchanged.
+	SceneItemConfig it;
+	it.sourceUid = "x";
+	QVERIFY(!it.toJson().contains("border"));
+	it.borderPx = 8;
+	it.borderColor = QColor(200, 30, 40);
+	const SceneItemConfig back = SceneItemConfig::fromJson(it.toJson());
+	QCOMPARE(back.borderPx, 8);
+	QCOMPARE(back.borderColor, QColor(200, 30, 40));
 }
 
 void TstCore::audioSafety()

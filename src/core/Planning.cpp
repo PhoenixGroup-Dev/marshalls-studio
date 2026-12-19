@@ -134,24 +134,36 @@ QVector<ValidationIssue> validateStream(const StreamSettings &s, const QMap<QStr
 
 const QVector<LayoutPreset> &layoutPresets()
 {
+	using O = LayoutPreset::Orientation;
 	static const QVector<LayoutPreset> presets = {
-		{"full", QStringLiteral("Tela cheia"), 1},
-		{"side_by_side", QStringLiteral("Lado a lado"), 2},
-		{"three_up", QStringLiteral("Três lado a lado"), 3},
-		{"grid_2x2", QStringLiteral("Grade 2×2"), 4},
-		{"host_guest", QStringLiteral("Apresentador + convidado (destaque)"), 2},
-		{"pip_br", QStringLiteral("Tela + câmera (canto inferior direito)"), 2},
-		{"pip_bl", QStringLiteral("Tela + câmera (canto inferior esquerdo)"), 2},
-		{"screen_side", QStringLiteral("Apresentação + câmera lateral"), 2},
-		{"feature_two", QStringLiteral("Destaque + duas câmeras"), 3},
+		{"full", QStringLiteral("Tela cheia"), 1, O::Any},
+		{"side_by_side", QStringLiteral("Lado a lado"), 2, O::Landscape},
+		{"three_up", QStringLiteral("Três lado a lado"), 3, O::Landscape},
+		{"grid_2x2", QStringLiteral("Grade 2×2"), 4, O::Any},
+		{"host_guest", QStringLiteral("Apresentador + convidado (destaque)"), 2, O::Landscape},
+		{"pip_br", QStringLiteral("Tela + câmera (canto inferior direito)"), 2, O::Landscape},
+		{"pip_bl", QStringLiteral("Tela + câmera (canto inferior esquerdo)"), 2, O::Landscape},
+		{"screen_side", QStringLiteral("Apresentação + câmera lateral"), 2, O::Landscape},
+		{"feature_two", QStringLiteral("Destaque + duas câmeras"), 3, O::Landscape},
 		// With a background: layer 1 is the background (image/video), cameras on top.
-		{"bg_two", QStringLiteral("Fundo + duas câmeras lado a lado"), 3},
-		{"bg_three", QStringLiteral("Fundo + três câmeras"), 4},
-		{"bg_pip", QStringLiteral("Fundo + tela + câmera no canto"), 3},
+		{"bg_two", QStringLiteral("Fundo + duas câmeras lado a lado"), 3, O::Landscape},
+		{"bg_three", QStringLiteral("Fundo + três câmeras"), 4, O::Landscape},
+		{"bg_pip", QStringLiteral("Fundo + tela + câmera no canto"), 3, O::Landscape},
 		// Vertical (9:16) productions.
-		{"stack_two", QStringLiteral("Vertical: duas câmeras empilhadas"), 2},
-		{"stack_three", QStringLiteral("Vertical: três câmeras empilhadas"), 3},
-		{"bg_stack_two", QStringLiteral("Vertical: fundo + duas câmeras empilhadas"), 3},
+		{"stack_two", QStringLiteral("Duas câmeras empilhadas"), 2, O::Portrait},
+		{"stack_three", QStringLiteral("Três câmeras empilhadas"), 3, O::Portrait},
+		{"bg_stack_two", QStringLiteral("Fundo + duas câmeras empilhadas"), 3, O::Portrait},
+		// TV framing: framed windows over a background, room left for lower thirds.
+		{"tv_interview", QStringLiteral("Entrevista (fundo + 2 câmeras)"), 3, O::Landscape, true},
+		{"tv_anchor_screen", QStringLiteral("Apresentador + telão (fundo + tela + câmera)"), 3, O::Landscape, true},
+		{"tv_debate3", QStringLiteral("Debate (fundo + 3 câmeras)"), 4, O::Landscape, true},
+		{"tv_call4", QStringLiteral("Videochamada 2×2 (fundo + 4)"), 5, O::Landscape, true},
+		{"tv_pip_frame", QStringLiteral("Tela + câmera com moldura"), 2, O::Landscape, true},
+		{"tv_v_interview", QStringLiteral("Entrevista (fundo + 2 câmeras)"), 3, O::Portrait, true},
+		{"tv_v_anchor_screen", QStringLiteral("Apresentador + telão (fundo + tela + câmera)"), 3, O::Portrait, true},
+		{"tv_v_debate3", QStringLiteral("Debate (fundo + 3 câmeras)"), 4, O::Portrait, true},
+		{"tv_v_call4", QStringLiteral("Videochamada 2×2 (fundo + 4)"), 5, O::Portrait, true},
+		{"tv_v_pip", QStringLiteral("Câmera + tela com moldura"), 2, O::Portrait, true},
 	};
 	return presets;
 }
@@ -160,7 +172,13 @@ bool layoutUsesFill(const QString &presetId)
 {
 	return presetId == "side_by_side" || presetId == "three_up" || presetId == "host_guest" ||
 	       presetId == "feature_two" || presetId == "screen_side" || presetId.startsWith("bg_") ||
-	       presetId.startsWith("stack_");
+	       presetId.startsWith("stack_") || presetId.startsWith("tv_");
+}
+
+int layoutBorder(const QString &presetId, int index)
+{
+	// Layer 0 is the background (or the full-screen picture under a PiP).
+	return presetId.startsWith("tv_") && index >= 1 ? 6 : 0;
 }
 
 QVector<QRectF> layoutRects(const QString &id, int count)
@@ -211,6 +229,34 @@ QVector<QRectF> layoutRects(const QString &id, int count)
 			windows = {QRectF(0.04, 0.06, 0.70, 0.88), QRectF(0.77, 0.62, 0.20, 0.32)};
 		for (int i = 0; i < count; ++i)
 			r.append(i == 0 ? QRectF(0, 0, 1, 1) : i <= windows.size() ? windows[i - 1] : QRectF(0, 0, 1, 1));
+	} else if (id.startsWith("tv_")) {
+		// Layer 0 fills the canvas; the windows keep the lower fifth free for
+		// lower thirds and tickers.
+		QVector<QRectF> w;
+		if (id == "tv_interview")
+			w = {QRectF(0.045, 0.10, 0.44, 0.62), QRectF(0.515, 0.10, 0.44, 0.62)};
+		else if (id == "tv_anchor_screen") // screen (16:9) right, presenter left
+			w = {QRectF(0.36, 0.08, 0.60, 0.60), QRectF(0.04, 0.20, 0.29, 0.48)};
+		else if (id == "tv_debate3")
+			w = {QRectF(0.04, 0.12, 0.29, 0.56), QRectF(0.355, 0.12, 0.29, 0.56), QRectF(0.67, 0.12, 0.29, 0.56)};
+		else if (id == "tv_call4")
+			w = {QRectF(0.12, 0.05, 0.375, 0.36), QRectF(0.505, 0.05, 0.375, 0.36), QRectF(0.12, 0.43, 0.375, 0.36),
+			     QRectF(0.505, 0.43, 0.375, 0.36)};
+		else if (id == "tv_pip_frame")
+			w = {QRectF(0.715, 0.05, 0.25, 0.25)};
+		else if (id == "tv_v_interview")
+			w = {QRectF(0.05, 0.05, 0.90, 0.33), QRectF(0.05, 0.41, 0.90, 0.33)};
+		else if (id == "tv_v_anchor_screen")
+			w = {QRectF(0.04, 0.06, 0.92, 0.29), QRectF(0.12, 0.39, 0.76, 0.36)};
+		else if (id == "tv_v_debate3")
+			w = {QRectF(0.06, 0.04, 0.88, 0.225), QRectF(0.06, 0.285, 0.88, 0.225), QRectF(0.06, 0.53, 0.88, 0.225)};
+		else if (id == "tv_v_call4")
+			w = {QRectF(0.04, 0.08, 0.45, 0.30), QRectF(0.51, 0.08, 0.45, 0.30), QRectF(0.04, 0.40, 0.45, 0.30),
+			     QRectF(0.51, 0.40, 0.45, 0.30)};
+		else // tv_v_pip: 16:9 window at the top
+			w = {QRectF(0.06, 0.05, 0.50, 0.158)};
+		for (int i = 0; i < count; ++i)
+			r.append(i == 0 ? QRectF(0, 0, 1, 1) : i <= w.size() ? w[i - 1] : QRectF(0, 0, 1, 1));
 	} else if (id == "stack_two" || id == "stack_three") {
 		const int n = id == "stack_two" ? 2 : 3;
 		for (int i = 0; i < count; ++i)

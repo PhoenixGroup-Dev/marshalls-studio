@@ -125,6 +125,10 @@ struct SceneItemConfig {
 	bool fill = false; // true: scale to cover the rect and crop overflow; false: fit inside
 	// crop in source pixels
 	int cropLeft = 0, cropTop = 0, cropRight = 0, cropBottom = 0;
+	// Frame drawn around the layer's box (TV style). Width in pixels of a
+	// 1080-pixel short side; scaled to the actual canvas. 0 = no frame.
+	int borderPx = 0;
+	QColor borderColor{255, 255, 255};
 	QJsonObject toJson() const;
 	static SceneItemConfig fromJson(const QJsonObject &o);
 };
@@ -138,7 +142,16 @@ struct SceneConfig {
 	static SceneConfig fromJson(const QJsonObject &o);
 };
 
-enum class GraphicStyle { LowerThird, Band, Title };
+enum class GraphicStyle {
+	LowerThird, Band, Title,
+	News,     // name in an accent box, role in a plate box below (TV news)
+	Tag,      // small label above (AO VIVO, ENTREVISTA…) + name bar
+	Modern,   // no plate: name, accent underline, role
+	FullBand, // edge-to-edge bottom strip
+	Breaking, // URGENTE label + large headline
+	Ticker,   // bottom strip with continuously scrolling text
+	Clock     // corner bug: AO VIVO + current time
+};
 enum class GraphicPosition { BottomLeft, BottomCenter, BottomRight, TopLeft, TopRight, Center };
 enum class GraphicAnimation { Slide, Wipe, Fade, Cut };
 
@@ -170,6 +183,11 @@ struct LowerThirdConfig {
 	double holdSeconds = 0.0; // 0 = stay until removed manually
 	double scale = 1.0;       // relative to canvas height
 	int order = 0;
+	// Ticker: one item per line; speed multiplier (1 = normal).
+	QString tickerText;
+	double tickerSpeed = 1.0;
+	// Clock: show seconds.
+	bool clockSeconds = false;
 
 	QJsonObject toJson() const;
 	static LowerThirdConfig fromJson(const QJsonObject &o);

@@ -3,11 +3,13 @@
 #include "Icons.h"
 #include "Planning.h"
 #include "Studio.h"
+#include "SourceDialogs.h"
 #include "Theme.h"
 
 #include <algorithm>
 #include <cmath>
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
@@ -21,6 +23,9 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QSpinBox>
+#include <QTabWidget>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -319,18 +324,48 @@ SceneEditorDialog::SceneEditorDialog(Studio *studio, const QString &uid, QWidget
 
 	// Right: presets + fields.
 	auto *right = new QVBoxLayout;
-	auto *presets = new QGroupBox(QStringLiteral("Layouts prontos"));
-	auto *pv = new QVBoxLayout(presets);
-	for (const auto &lp : layoutPresets()) {
-		auto *b = new QPushButton(lp.label);
-		b->setToolTip(lp.id.startsWith("bg_")
-				      ? QStringLiteral("Camada 1 = fundo (imagem ou vídeo); as seguintes ficam por cima")
-				      : QStringLiteral("Usa as %1 primeiras camadas").arg(lp.minItems));
-		const QString id = lp.id;
-		connect(b, &QPushButton::clicked, this, [this, id] { applyPreset(id); });
-		pv->addWidget(b);
+	// Ready-made layouts for the current canvas shape (16:9 or 9:16).
+	const VideoSettings &v = studio->profile().video;
+	const auto shape = v.baseWidth > v.baseHeight   ? LayoutPreset::Landscape
+			   : v.baseWidth < v.baseHeight ? LayoutPreset::Portrait
+							: LayoutPreset::Any;
+	auto *presets = new QTabWidget;
+	presets->setMinimumWidth(290);
+	for (const bool tv : {false, true}) {
+		auto *page = new QWidget;
+		auto *pv = new QVBoxLayout(page);
+		pv->setContentsMargins(6, 6, 6, 6);
+		pv->setSpacing(4);
+		if (tv) {
+			auto *hint = new QLabel(QStringLiteral("Camada 1 = fundo. As demais ganham moldura e deixam a parte de baixo "
+							       "livre para lower thirds e letreiro."));
+			hint->setWordWrap(true);
+			hint->setStyleSheet(QStringLiteral("color:%1;font-size:8pt").arg(theme::hex(theme::text3)));
+			pv->addWidget(hint);
+		}
+		for (const auto &lp : layoutPresets()) {
+			if (lp.tv != tv)
+				continue;
+			if (shape != LayoutPreset::Any && lp.orientation != LayoutPreset::Any && lp.orientation != shape)
+				continue;
+			auto *b = new QPushButton(lp.label);
+			b->setToolTip(lp.id.startsWith("bg_") || lp.tv
+					      ? QStringLiteral("Camada 1 = fundo (imagem ou vídeo); as seguintes ficam por cima. "
+							       "Precisa de %1 camadas.")
+							.arg(lp.minItems)
+					      : QStringLiteral("Usa as %1 primeiras camadas").arg(lp.minItems));
+			const QString id = lp.id;
+			connect(b, &QPushButton::clicked, this, [this, id] { applyPreset(id); });
+			pv->addWidget(b);
+		}
+		pv->addStretch(1);
+		auto *scroll = new QScrollArea;
+		scroll->setWidget(page);
+		scroll->setWidgetResizable(true);
+		scroll->setFrameShape(QFrame::NoFrame);
+		presets->addTab(scroll, tv ? QStringLiteral("Enquadramentos de TV") : QStringLiteral("Layouts prontos"));
 	}
-	right->addWidget(presets);
+	right->addWidget(presets, 1);
 	auto *geo = new QGroupBox(QStringLiteral("Camada selecionada"));
 	auto *gf = new QFormLayout(geo);
 	auto mk = [](double lo, double hi) {
@@ -353,8 +388,19 @@ SceneEditorDialog::SceneEditorDialog(Studio *studio, const QString &uid, QWidget
 	m_visible = new QCheckBox(QStringLiteral("Visível"));
 	gf->addRow(QString(), m_fill);
 	gf->addRow(QString(), m_visible);
+	auto *borderRow = new QHBoxLayout;
+	m_border = new QSpinBox;
+	m_border->setRange(0, 40);
+	m_border->setSuffix(QStringLiteral(" px"));
+	m_border->setSpecialValueText(QStringLiteral("Sem moldura"));
+	m_border->setToolTip(QStringLiteral("Espessura em uma saída 1080p; acompanha a resolução do canvas"));
+	m_borderColor = new QPushButton;
+	m_borderColor->setFixedWidth(44);
+	m_borderColor->setToolTip(QStringLiteral("Cor da moldura"));
+	borderRow->addWidget(m_border, 1);
+	borderRow->addWidget(m_borderColor);
+	gf->addRow(QStringLiteral("Moldura"), borderRow);
 	right->addWidget(geo);
-	right->addStretch(1);
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
 	connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -380,6 +426,7 @@ SceneEditorDialog::SceneEditorDialog(Studio *studio, const QString &uid, QWidget
 		m_cfg.items[i].rect = QRectF(m_x->value() / 100, m_y->value() / 100, m_w->value() / 100, m_h->value() / 100);
 		m_cfg.items[i].fill = m_fill->isChecked();
 		m_cfg.items[i].visible = m_visible->isChecked();
+		m_cfg.items[i].borderPx = m_border->value();
 		m_canvas->setScene(m_cfg);
 		push();
 	};
@@ -387,6 +434,20 @@ SceneEditorDialog::SceneEditorDialog(Studio *studio, const QString &uid, QWidget
 		connect(s, &QDoubleSpinBox::valueChanged, this, fieldsChanged);
 	connect(m_fill, &QCheckBox::toggled, this, fieldsChanged);
 	connect(m_visible, &QCheckBox::toggled, this, fieldsChanged);
+	connect(m_border, &QSpinBox::valueChanged, this, fieldsChanged);
+	connect(m_borderColor, &QPushButton::clicked, this, [this] {
+		const int i = m_items->currentRow();
+		if (i < 0 || i >= m_cfg.items.size())
+			return;
+		const QColor c = QColorDialog::getColor(m_cfg.items[i].borderColor, this, QStringLiteral("Cor da moldura"));
+		if (!c.isValid())
+			return;
+		m_cfg.items[i].borderColor = c;
+		if (m_cfg.items[i].borderPx == 0)
+			m_cfg.items[i].borderPx = 6;
+		loadItemFields();
+		push();
+	});
 	connect(asBg, &QToolButton::clicked, this, [this] {
 		const int i = m_items->currentRow();
 		if (i < 0)
@@ -449,7 +510,7 @@ void SceneEditorDialog::loadItemFields()
 {
 	const int i = m_items->currentRow();
 	const bool has = i >= 0 && i < m_cfg.items.size();
-	for (QWidget *w : std::initializer_list<QWidget *>{m_x, m_y, m_w, m_h, m_fill, m_visible})
+	for (QWidget *w : std::initializer_list<QWidget *>{m_x, m_y, m_w, m_h, m_fill, m_visible, m_border, m_borderColor})
 		w->setEnabled(has);
 	if (!has)
 		return;
@@ -461,6 +522,8 @@ void SceneEditorDialog::loadItemFields()
 	m_h->setValue(it.rect.height() * 100);
 	m_fill->setChecked(it.fill);
 	m_visible->setChecked(it.visible);
+	m_border->setValue(it.borderPx);
+	m_borderColor->setStyleSheet(colorButtonStyle(it.borderColor));
 	m_loading = false;
 }
 
@@ -476,6 +539,7 @@ void SceneEditorDialog::applyPreset(const QString &id)
 	for (int i = 0; i < m_cfg.items.size() && i < rects.size(); ++i) {
 		m_cfg.items[i].rect = rects[i];
 		m_cfg.items[i].fill = layoutUsesFill(id) || (id.startsWith("pip") && i == 0);
+		m_cfg.items[i].borderPx = layoutBorder(id, i);
 	}
 	// PiP layouts: camera above the screen.
 	loadItemFields();
