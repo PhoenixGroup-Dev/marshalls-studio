@@ -187,6 +187,7 @@ private:
 	void applyCanvasToSolo(Src &s);
 	void applyAudio(Src &s, const SourceConfig &cfg);
 	void applyVideoDelay(Src &s, int ms);
+	void applyOrientation(Src &s);
 	void applyMixers(Src &s);
 	void applySyncOffset(obs_source_t *source, int64_t offsetNs);
 	void reassignTracks();

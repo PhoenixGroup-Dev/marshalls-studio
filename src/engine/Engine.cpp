@@ -163,6 +163,113 @@ void registerProbeFilter()
 	obs_register_source(&info);
 }
 
+// ---- orientation: rotates (90° steps) and/or mirrors a video source ---------
+// A phone used as a webcam (Iriun, DroidCam…) often delivers a landscape frame
+// while the phone is upright. The filter reports the rotated size, so every
+// consumer (compositions, solo take, thumbnails, editor) sees the upright image.
+
+struct OrientData {
+	obs_source_t *context = nullptr;
+	int rotation = 0; // 0, 90, 180, 270 (clockwise)
+	bool mirror = false;
+};
+
+const char *orientName(void *)
+{
+	return "Marshalls orientation";
+}
+void orientUpdate(void *data, obs_data_t *settings)
+{
+	auto *d = static_cast<OrientData *>(data);
+	const int r = int(obs_data_get_int(settings, "rotation"));
+	d->rotation = (r == 90 || r == 180 || r == 270) ? r : 0;
+	d->mirror = obs_data_get_bool(settings, "mirror");
+}
+void *orientCreate(obs_data_t *settings, obs_source_t *source)
+{
+	auto *d = new OrientData;
+	d->context = source;
+	orientUpdate(d, settings);
+	return d;
+}
+void orientDestroy(void *data)
+{
+	delete static_cast<OrientData *>(data);
+}
+uint32_t orientWidth(void *data)
+{
+	auto *d = static_cast<OrientData *>(data);
+	obs_source_t *t = obs_filter_get_target(d->context);
+	if (!t)
+		return 0;
+	return (d->rotation == 90 || d->rotation == 270) ? obs_source_get_base_height(t) : obs_source_get_base_width(t);
+}
+uint32_t orientHeight(void *data)
+{
+	auto *d = static_cast<OrientData *>(data);
+	obs_source_t *t = obs_filter_get_target(d->context);
+	if (!t)
+		return 0;
+	return (d->rotation == 90 || d->rotation == 270) ? obs_source_get_base_width(t) : obs_source_get_base_height(t);
+}
+void orientRender(void *data, gs_effect_t *)
+{
+	auto *d = static_cast<OrientData *>(data);
+	obs_source_t *t = obs_filter_get_target(d->context);
+	const uint32_t w = t ? obs_source_get_base_width(t) : 0, h = t ? obs_source_get_base_height(t) : 0;
+	if (!w || !h || (d->rotation == 0 && !d->mirror)) {
+		obs_source_skip_video_filter(d->context);
+		return;
+	}
+	if (!obs_source_process_filter_begin(d->context, GS_RGBA, OBS_NO_DIRECT_RENDERING))
+		return;
+	const float fw = float(w), fh = float(h);
+	gs_matrix_push();
+	// Applied to the vertices in reverse order: mirror, then rotate into place.
+	switch (d->rotation) {
+	case 90:
+		gs_matrix_translate3f(fh, 0.0f, 0.0f);
+		gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f, float(M_PI / 2));
+		break;
+	case 180:
+		gs_matrix_translate3f(fw, fh, 0.0f);
+		gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f, float(M_PI));
+		break;
+	case 270:
+		gs_matrix_translate3f(0.0f, fw, 0.0f);
+		gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f, float(-M_PI / 2));
+		break;
+	default: break;
+	}
+	if (d->mirror) {
+		gs_matrix_translate3f(fw, 0.0f, 0.0f);
+		gs_matrix_scale3f(-1.0f, 1.0f, 1.0f);
+	}
+	const enum gs_cull_mode cull = gs_get_cull_mode();
+	gs_set_cull_mode(GS_NEITHER);
+	obs_source_process_filter_end(d->context, obs_get_base_effect(OBS_EFFECT_DEFAULT), w, h);
+	gs_set_cull_mode(cull);
+	gs_matrix_pop();
+}
+
+constexpr const char *kOrientId = "marshalls_orientation";
+
+void registerOrientationFilter()
+{
+	obs_source_info info = {};
+	info.id = kOrientId;
+	info.type = OBS_SOURCE_TYPE_FILTER;
+	info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CAP_DISABLED;
+	info.get_name = orientName;
+	info.create = orientCreate;
+	info.destroy = orientDestroy;
+	info.update = orientUpdate;
+	info.get_width = orientWidth;
+	info.get_height = orientHeight;
+	info.video_render = orientRender;
+	obs_register_source(&info);
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -312,6 +419,7 @@ bool Engine::initialize(const EngineInit &init, QString *error)
 
 	registerGraphicSource();
 	registerProbeFilter();
+	registerOrientationFilter();
 	registerRtmpService();
 
 	m_initialized = true; // resetVideo requires it
@@ -837,6 +945,7 @@ bool Engine::createSource(const SourceConfig &cfg, QString *error)
 		obs_scene_add(s->solo, s->source);
 		applyCanvasToSolo(*s);
 		applyVideoDelay(*s, cfg.videoDelayMs);
+		applyOrientation(*s);
 		if (obs_source_get_output_flags(s->source) & OBS_SOURCE_ASYNC) {
 			obs_data_t *pd = obs_data_create();
 			obs_data_set_int(pd, "counter", static_cast<long long>(reinterpret_cast<uintptr_t>(&s->frames)));
@@ -885,6 +994,34 @@ void Engine::applyCanvasToSolo(Src &s)
 	obs_sceneitem_set_bounds_type(item, OBS_BOUNDS_SCALE_INNER);
 	obs_sceneitem_set_bounds_alignment(item, OBS_ALIGN_CENTER);
 	obs_sceneitem_set_bounds(item, &bounds);
+}
+
+void Engine::applyOrientation(Src &s)
+{
+	if (!s.source || !kindHasVideo(s.cfg.kind))
+		return;
+	obs_source_t *existing = obs_source_get_filter_by_name(s.source, "ms.orientation");
+	if (s.cfg.rotation == 0 && !s.cfg.mirror) {
+		if (existing)
+			obs_source_filter_remove(s.source, existing);
+	} else {
+		obs_data_t *d = obs_data_create();
+		obs_data_set_int(d, "rotation", s.cfg.rotation);
+		obs_data_set_bool(d, "mirror", s.cfg.mirror);
+		if (existing) {
+			obs_source_update(existing, d);
+		} else if (obs_source_t *f = obs_source_create_private(kOrientId, "ms.orientation", d)) {
+			obs_source_filter_add(s.source, f);
+			obs_source_release(f);
+		}
+		obs_data_release(d);
+	}
+	if (existing)
+		obs_source_release(existing);
+	logInfo("source", QStringLiteral("Orientação de “%1”: %2°%3")
+				  .arg(s.cfg.name)
+				  .arg(s.cfg.rotation)
+				  .arg(s.cfg.mirror ? QStringLiteral(", espelhada") : QString()));
 }
 
 void Engine::applyVideoDelay(Src &s, int ms)
@@ -999,6 +1136,8 @@ void Engine::updateSource(const SourceConfig &cfg)
 	}
 	if (old.videoDelayMs != cfg.videoDelayMs)
 		applyVideoDelay(*s, cfg.videoDelayMs);
+	if (old.rotation != cfg.rotation || old.mirror != cfg.mirror)
+		applyOrientation(*s);
 	if (s->hasAudioOut())
 		applyAudio(*s, cfg);
 	if (old.audio.isolatedTrack != cfg.audio.isolatedTrack || old.hasAudio != cfg.hasAudio ||

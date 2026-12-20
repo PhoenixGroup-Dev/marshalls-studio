@@ -105,6 +105,8 @@ private:
 	DeviceCombo *m_device = nullptr;
 	QLineEdit *m_path = nullptr;
 	QSpinBox *m_videoDelay = nullptr;
+	QComboBox *m_rotation = nullptr;
+	QCheckBox *m_mirror = nullptr;
 	QCheckBox *m_hasAudio = nullptr;
 	QCheckBox *m_loop = nullptr;
 	QCheckBox *m_restart = nullptr;

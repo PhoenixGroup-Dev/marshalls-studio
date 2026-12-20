@@ -281,6 +281,7 @@ private slots:
 	void t07a_liveEditingDoesNotFreeze();
 	void t07b_verticalWithBackground();
 	void t07c_tvFramingWithBorders();
+	void t07d_rotateAndMirrorSource();
 	void t08_lowerThirdOnProgram();
 	void t08a_tvGraphicStyles();
 	void t08b_tickerScrollsAndClockTicks();
@@ -683,6 +684,72 @@ void TstEngine::t07c_tvFramingWithBorders()
 	studio->select(ContentRef::source(red));
 	QVERIFY(studio->take(TakeMode::Cut).accepted);
 	studio->removeScene(uid);
+}
+
+// A phone used as a webcam delivers a landscape frame: rotation and mirror per source.
+void TstEngine::t07d_rotateAndMirrorSource()
+{
+	QImage img(64, 32, QImage::Format_RGB32);
+	img.fill(QColor(224, 32, 32));
+	for (int y = 0; y < 32; ++y)
+		for (int x = 32; x < 64; ++x)
+			img.setPixelColor(x, y, QColor(32, 32, 224));
+	const QString file = g_work + "/orient.png";
+	QVERIFY(img.save(file));
+	QString err;
+	SourceConfig c;
+	c.kind = SourceKind::Image;
+	c.name = "Celular deitado";
+	c.engineSettings = QJsonObject{{"file", file}};
+	const QString uid = studio->addSource(c, &err);
+	QVERIFY2(!uid.isEmpty(), qPrintable(err));
+	studio->select(ContentRef::source(uid));
+	QVERIFY(studio->take(TakeMode::Cut).accepted);
+	const QColor cRed(224, 32, 32), cBlue(32, 32, 224);
+	QVERIFY(waitProgramColor(0.25, 0.5, cRed));
+	QVERIFY(waitProgramColor(0.75, 0.5, cBlue));
+	auto setOrientation = [&](int rotation, bool mirror) {
+		SourceConfig s = *studio->profile().findSource(uid);
+		s.rotation = rotation;
+		s.mirror = mirror;
+		QVERIFY(studio->updateSource(s));
+	};
+	// 90° clockwise: the left half goes to the top, the frame becomes portrait.
+	setOrientation(90, false);
+	QVERIFY(waitProgramColor(0.5, 0.25, cRed));
+	QVERIFY(waitProgramColor(0.5, 0.75, cBlue));
+	QVERIFY(waitProgramColor(0.2, 0.5, QColor(0, 0, 0), 20)); // fitted portrait: bars at the sides
+	QVERIFY(QTest::qWaitFor([&] { return engine().runtime(uid).width == 32 && engine().runtime(uid).height == 64; }, 3000));
+	setOrientation(270, false);
+	QVERIFY(waitProgramColor(0.5, 0.25, cBlue));
+	QVERIFY(waitProgramColor(0.5, 0.75, cRed));
+	setOrientation(180, false);
+	QVERIFY(waitProgramColor(0.25, 0.5, cBlue));
+	QVERIFY(waitProgramColor(0.75, 0.5, cRed));
+	setOrientation(0, true);
+	QVERIFY(waitProgramColor(0.25, 0.5, cBlue));
+	QVERIFY(waitProgramColor(0.75, 0.5, cRed));
+	setOrientation(90, true); // mirrored (blue left) then rotated: blue on top
+	QVERIFY(waitProgramColor(0.5, 0.25, cBlue));
+	QVERIFY(waitProgramColor(0.5, 0.75, cRed));
+	// Saved in the profile and restored.
+	const SourceConfig back = SourceConfig::fromJson(studio->profile().findSource(uid)->toJson());
+	QCOMPARE(back.rotation, 90);
+	QVERIFY(back.mirror);
+	setOrientation(0, false);
+	QVERIFY(waitProgramColor(0.25, 0.5, cRed));
+	// Asynchronous video (cameras, media) goes through the same filter.
+	SourceConfig m = *studio->profile().findSource(media);
+	QVERIFY(QTest::qWaitFor([&] { return engine().runtime(media).width > 0; }, 3000));
+	const int mw = engine().runtime(media).width, mh = engine().runtime(media).height;
+	m.rotation = 270;
+	QVERIFY(studio->updateSource(m));
+	QVERIFY(QTest::qWaitFor([&] { return engine().runtime(media).width == mh && engine().runtime(media).height == mw; }, 3000));
+	m.rotation = 0;
+	QVERIFY(studio->updateSource(m));
+	studio->select(ContentRef::source(red));
+	QVERIFY(studio->take(TakeMode::Cut).accepted);
+	studio->removeSource(uid);
 }
 
 void TstEngine::t08_lowerThirdOnProgram()

@@ -14,7 +14,7 @@ Tudo o que não pôde ser exercitado aqui está listado em `HARDWARE_TEST_PLAN.m
 **32 aprovados, 0 reprovados.** Cobrem: ida e volta do modelo JSON; saneamento de valores inválidos; remoção de itens de cena órfãos; persistência que não regrava arquivo idêntico; recuperação de perfil corrompido pelo `.bak` com quarentena; migração v1→v2 com cópia do original; preservação de perfil de versão mais nova; renomear/remover perfil; detecção de dispositivo duplicado; nomes únicos; máquina de estados do programa (corte, transição, rejeição durante transição/FTB, "já está no ar", ciclo do FTB, remoção do que está no ar, voltar ao anterior); atalhos (padrões sem conflito, conflito desativa ambos, combinações proibidas, ida e volta); redação de segredos; rotação de logs e chave ausente do log; armazenamento de segredo; estimativa de disco; validação de transmissão; layouts dentro do canvas; enquadramentos de TV (5 em 16:9 e 5 em 9:16: janelas com moldura não se sobrepõem, ficam no canvas e deixam a parte de baixo livre); moldura no JSON do perfil; avisos de eco/duplicação; curva do fader monotônica e inversível.
 
 ## 2. Integração com o motor real — `tests/engine/tst_engine.cpp`
-**29 aprovados, 0 reprovados** (execução completa local, incluindo multistream, formato vertical e pacote de TV). Cada asserção inspeciona a saída real.
+**30 aprovados, 0 reprovados** (execução completa local, incluindo multistream, formato vertical e pacote de TV). Cada asserção inspeciona a saída real.
 
 | Teste | Requisito | Verificação e resultado medido |
 |---|---|---|
@@ -28,6 +28,7 @@ Tudo o que não pôde ser exercitado aqui está listado em `HARDWARE_TEST_PLAN.m
 | t07a | Edição ao vivo sem travar | 300 edições de uma composição no ar (camadas com "Preencher", reordenações e movimentos como ao arrastar no editor): a mais lenta levou 15 ms. Com o código anterior o teste **travava sempre** (deadlock entre a trava da cena e o contexto gráfico, confirmado por backtrace) |
 | t07b | Formato vertical 9:16 com fundo | Canvas 720×1280, layout "fundo + duas empilhadas": pixels do fundo, da câmera de cima e da de baixo corretos; lower third dentro do canvas; volta ao 16:9 |
 | t07c | Enquadramento de TV com moldura | Layout "Entrevista": câmeras vermelha/verde nas janelas, fundo visível embaixo, moldura amarela entre fundo e janela; troca da cor para azul aplicada ao vivo sem reconstruir a cena; moldura removida → fundo de novo |
+| t07d | Girar e espelhar fonte | Imagem 64×32 (metade esquerda vermelha, direita azul) no programa: 90° → vermelho em cima, azul embaixo e tamanho 32×64; 270° e 180° invertem corretamente; espelhar troca os lados; espelhar+90° → azul em cima; salvo no perfil; vídeo assíncrono (mídia) também troca largura/altura |
 | t08 | Lower third na saída | Cor de destaque presente na região do gráfico; permanece após corte; sai ao remover; sai sozinho após a duração |
 | t08a | Estilos de TV | Os 10 estilos em 1920×1080 e 1080×1920: dentro do canvas, cor de destaque presente, faixa/letreiro com a largura do canvas, camada de rolagem do letreiro; formato do relógio HH:mm / HH:mm:ss; novos campos no JSON |
 | t08b | Letreiro e relógio na saída | Letreiro: o texto na saída se desloca (18 px da miniatura em ~400 ms, velocidade rápida); relógio com segundos: os pixels do gráfico mudam sozinhos em até 2,6 s |

@@ -611,6 +611,18 @@ SourcePropertiesDialog::SourcePropertiesDialog(Studio *studio, const QString &ui
 		m_videoDelay->setValue(m_cfg.videoDelayMs);
 		m_videoDelay->setToolTip(QStringLiteral("Atrasa somente o vídeo desta fonte (compensa áudio que chega depois da imagem)."));
 		form->addRow(QStringLiteral("Atraso de vídeo"), m_videoDelay);
+		m_rotation = new QComboBox;
+		m_rotation->addItem(QStringLiteral("Normal"), 0);
+		m_rotation->addItem(QStringLiteral("Girar 90° para a direita"), 90);
+		m_rotation->addItem(QStringLiteral("Girar 180°"), 180);
+		m_rotation->addItem(QStringLiteral("Girar 90° para a esquerda"), 270);
+		m_rotation->setCurrentIndex(std::max(0, m_rotation->findData(m_cfg.rotation)));
+		m_rotation->setToolTip(QStringLiteral("Para celular usado como câmera (Iriun, DroidCam…) que entrega a imagem deitada: "
+						      "gire até ela ficar em pé. Vale para todas as composições."));
+		m_mirror = new QCheckBox(QStringLiteral("Espelhar (inverter esquerda/direita)"));
+		m_mirror->setChecked(m_cfg.mirror);
+		form->addRow(QStringLiteral("Orientação"), m_rotation);
+		form->addRow(QString(), m_mirror);
 	}
 	if (m_cfg.kind == SourceKind::Media || m_cfg.kind == SourceKind::Camera) {
 		m_hasAudio = new QCheckBox(QStringLiteral("Usar o áudio desta fonte (aparece na mesa de áudio)"));
@@ -664,6 +676,10 @@ void SourcePropertiesDialog::accept()
 		c.engineSettings.insert(c.kind == SourceKind::Media ? "local_file" : "file", m_path->text().trimmed());
 	if (m_videoDelay)
 		c.videoDelayMs = m_videoDelay->value();
+	if (m_rotation) {
+		c.rotation = m_rotation->currentData().toInt();
+		c.mirror = m_mirror->isChecked();
+	}
 	if (m_hasAudio)
 		c.hasAudio = m_hasAudio->isChecked();
 	if (m_loop) {

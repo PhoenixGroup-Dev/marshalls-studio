@@ -307,16 +307,21 @@ MediaOptions MediaOptions::fromJson(const QJsonObject &o)
 
 QJsonObject SourceConfig::toJson() const
 {
-	return QJsonObject{{"uid", uid},
-			   {"name", name},
-			   {"kind", kindToString(kind)},
-			   {"device", QJsonObject{{"id", device.id}, {"name", device.name}}},
-			   {"settings", engineSettings},
-			   {"video_delay_ms", videoDelayMs},
-			   {"has_audio", hasAudio},
-			   {"audio", audio.toJson()},
-			   {"media", media.toJson()},
-			   {"order", order}};
+	QJsonObject o{{"uid", uid},
+		      {"name", name},
+		      {"kind", kindToString(kind)},
+		      {"device", QJsonObject{{"id", device.id}, {"name", device.name}}},
+		      {"settings", engineSettings},
+		      {"video_delay_ms", videoDelayMs},
+		      {"has_audio", hasAudio},
+		      {"audio", audio.toJson()},
+		      {"media", media.toJson()},
+		      {"order", order}};
+	if (rotation)
+		o.insert("rotation", rotation);
+	if (mirror)
+		o.insert("mirror", true);
+	return o;
 }
 
 SourceConfig SourceConfig::fromJson(const QJsonObject &o)
@@ -332,6 +337,11 @@ SourceConfig SourceConfig::fromJson(const QJsonObject &o)
 	s.device.name = getStr(d, "name");
 	s.engineSettings = o.value("settings").toObject();
 	s.videoDelayMs = clampInt(o, "video_delay_ms", 0, 0, 500);
+	{
+		const int r = clampInt(o, "rotation", 0, 0, 270);
+		s.rotation = (r == 90 || r == 180 || r == 270) ? r : 0;
+	}
+	s.mirror = getBool(o, "mirror", false);
 	s.hasAudio = getBool(o, "has_audio", kindHasAudioByDefault(s.kind));
 	s.audio = AudioSettings::fromJson(o.value("audio").toObject());
 	s.media = MediaOptions::fromJson(o.value("media").toObject());

@@ -37,6 +37,9 @@ Colocar uma fonte individual no ar não altera nenhuma composição. Para editar
 - *Pausar miniatura* libera o dispositivo enquanto a fonte estiver fora do ar.
 - Arraste cartões para reordenar; a posição define o número usado nos atalhos.
 
+### Girar / espelhar a imagem
+Celular usado como webcam (Iriun, DroidCam, EpocCam…) costuma entregar a imagem **deitada** mesmo com o celular em pé. Clique com o botão direito na fonte → **Girar / espelhar imagem** → *Girar 90° para a direita* (ou esquerda, se ficar de cabeça para baixo). O mesmo ajuste está em Propriedades → Orientação, com a opção **Espelhar**. A fonte passa a ter a proporção em pé (ex.: 1080×1920) em todas as composições, na miniatura e no editor; fica salvo no perfil. Em produção 9:16, use "Preencher" na camada para ocupar a tela toda.
+
 ### Captura de tela e recursão
 No Windows 10 2004+ o Marshalls Studio fica oculto das capturas de tela (Configurações → Interface), evitando o "espelho infinito". Em outros sistemas, capture outro monitor ou minimize o estúdio.
 

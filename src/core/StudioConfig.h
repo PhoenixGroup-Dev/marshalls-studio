@@ -108,6 +108,8 @@ struct SourceConfig {
 	DeviceRef device;           // for Camera / Audio* / Screen / Window
 	QJsonObject engineSettings; // raw settings for the engine source (resolution, path…)
 	int videoDelayMs = 0;       // video sync compensation (render delay)
+	int rotation = 0;           // clockwise: 0, 90, 180, 270
+	bool mirror = false;        // horizontal mirror
 	bool hasAudio = false;
 	AudioSettings audio;
 	MediaOptions media;

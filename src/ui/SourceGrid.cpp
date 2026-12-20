@@ -696,6 +696,38 @@ void SourceGrid::showContextMenu(const ContentRef &ref, const QPoint &pos)
 		}
 		if (s && (s->kind == SourceKind::Camera || s->kind == SourceKind::Screen || s->kind == SourceKind::Window))
 			reconnect = menu.addAction(Icons::icon(Icon::Refresh), QStringLiteral("Reconectar dispositivo"));
+		if (s && kindHasVideo(s->kind)) {
+			// Quick orientation (phone webcams such as Iriun deliver a landscape frame).
+			QMenu *rot = menu.addMenu(Icons::icon(Icon::Refresh), QStringLiteral("Girar / espelhar imagem"));
+			const QString uid = ref.uid;
+			for (const auto &opt : {qMakePair(0, QStringLiteral("Normal")),
+						qMakePair(90, QStringLiteral("Girar 90° para a direita")),
+						qMakePair(180, QStringLiteral("Girar 180°")),
+						qMakePair(270, QStringLiteral("Girar 90° para a esquerda"))}) {
+				QAction *a = rot->addAction(opt.second);
+				a->setCheckable(true);
+				a->setChecked(s->rotation == opt.first);
+				const int deg = opt.first;
+				connect(a, &QAction::triggered, this, [this, uid, deg] {
+					if (const SourceConfig *cur = m_studio->profile().findSource(uid)) {
+						SourceConfig c = *cur;
+						c.rotation = deg;
+						m_studio->updateSource(c);
+					}
+				});
+			}
+			rot->addSeparator();
+			QAction *mir = rot->addAction(QStringLiteral("Espelhar"));
+			mir->setCheckable(true);
+			mir->setChecked(s->mirror);
+			connect(mir, &QAction::triggered, this, [this, uid](bool on) {
+				if (const SourceConfig *cur = m_studio->profile().findSource(uid)) {
+					SourceConfig c = *cur;
+					c.mirror = on;
+					m_studio->updateSource(c);
+				}
+			});
+		}
 		preview = menu.addAction(Icons::icon(Icon::EyeOff), QStringLiteral("Pausar miniatura (libera o dispositivo se fora do ar)"));
 		preview->setCheckable(true);
 		preview->setChecked(!m_studio->engine().isPreviewEnabled(ref.uid));
